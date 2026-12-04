@@ -1,5 +1,5 @@
 // Кэширует только оболочку моста; сам сайт грузится из сети в iframe.
-const CACHE = 'apex-bridge-v1';
+const CACHE = 'apex-bridge-v2';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
