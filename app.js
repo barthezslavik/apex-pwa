@@ -156,7 +156,9 @@ function renderLogin() {
 // ---------- main screen ----------
 var TABS = [['today', 'Today', ICON.today], ['call', 'Call', ICON.call], ['log', 'Calls', ICON.log], ['deals', 'Tasks', ICON.deals], ['sms', 'SMS', ICON.sms]];
 
+var lastTab = null;
 function render() {
+  var m0 = document.querySelector('main'), keep = m0 && lastTab === S.tab ? m0.scrollTop : 0;
   var d = new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
   var missed = S.calls.filter(function (x) { return x.dir === 'missed' && !x.seen; }).length;
   var unread = Object.keys(S.sms).reduce(function (n, k) { return n + (S.sms[k].unread || 0); }, 0);
@@ -171,6 +173,8 @@ function render() {
       return '<button data-act="tab" data-v="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[2] + t[1] +
         (t[0] === 'sms' && unread ? '<span class="badge">' + unread + '</span>' : '') + (t[0] === 'log' && missed ? '<span class="badge">' + missed + '</span>' : '') + '</button>';
     }).join('') + '</nav>';
+  lastTab = S.tab;
+  if (keep) document.querySelector('main').scrollTop = keep;
 }
 
 function evs() { return DEMO.events.filter(function (e) { return e.mode === S.mode; }); }
@@ -466,7 +470,7 @@ document.addEventListener('click', function (ev) {
   var b = ev.target.closest('[data-act]'); if (!b) return;
   var d = b.dataset, a = d.act;
   if (a === 'login') { S.user = DEMO.user; save(); start(); }
-  else if (a === 'tab') { S.tab = d.v; save(); render(); scrollTo(0, 0); }
+  else if (a === 'tab') { S.tab = d.v; save(); render(); }
   else if (a === 'mode') { S.mode = d.v; save(); render(); }
   else if (a === 'close') closeSheet();
   else if (a === 'contact') contactSheet(d.c);

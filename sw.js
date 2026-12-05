@@ -1,6 +1,6 @@
 // Caches the whole app so it opens offline.
-const CACHE = 'apex-bridge-v7';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=5', 'data.js?v=5', 'app.js?v=5',
+const CACHE = 'apex-bridge-v8';
+const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=6', 'data.js?v=6', 'app.js?v=6',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon.svg', 'icons/favicon-32.png'];
 
 self.addEventListener('install', e => {
