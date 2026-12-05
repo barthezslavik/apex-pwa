@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
-var VERSION = 'v9';
+var VERSION = 'v10';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 var C = DEMO.contacts;
@@ -36,22 +36,26 @@ var ICON = {
   log: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
 };
 
-// ---------- app height ----------
-// iOS standalone sometimes reports a viewport shorter than the screen (gap under the tab bar).
-// In standalone mode the app always fills the whole screen, so size it from the screen itself.
-var STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-function fitHeight() {
-  var h = window.innerHeight;
-  if (STANDALONE && screen.height && screen.width) {
-    var portrait = matchMedia('(orientation: portrait)').matches;
-    h = Math.max(h, portrait ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width));
-  }
-  document.documentElement.style.setProperty('--app-h', h + 'px');
+// ---------- iOS viewport workaround ----------
+// On iOS standalone the viewport sometimes shrinks (gap under the tab bar) when nothing on the page
+// can scroll. Keep the content area always scrollable by at least 1px.
+function keepScrollable() {
+  var m = document.querySelector('main'), w = m && m.firstElementChild;
+  if (!w) return;
+  var cs = getComputedStyle(m);
+  w.style.minHeight = (m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) + 1) + 'px';
 }
-fitHeight();
-window.addEventListener('resize', fitHeight);
-window.addEventListener('orientationchange', function () { setTimeout(fitHeight, 300); });
-document.addEventListener('visibilitychange', function () { if (!document.hidden) fitHeight(); });
+window.addEventListener('resize', keepScrollable);
+function viewportInfo() {
+  return 'inner ' + innerWidth + '×' + innerHeight + ' · screen ' + screen.width + '×' + screen.height +
+    ' · vv ' + Math.round(window.visualViewport ? visualViewport.height : 0) + ' · client ' + document.documentElement.clientHeight +
+    ' · root ' + Math.round(document.getElementById('root').getBoundingClientRect().height) + ' · safe ' + safe();
+}
+function safe() {
+  var p = document.createElement('div');
+  p.style.cssText = 'position:fixed;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+  document.body.appendChild(p); var cs = getComputedStyle(p), r = parseInt(cs.paddingTop) + '/' + parseInt(cs.paddingBottom); p.remove(); return r;
+}
 
 // ---------- boot ----------
 function boot() {
@@ -186,12 +190,13 @@ function render() {
     '<button class="ava" data-act="profile">' + esc(S.user.name.charAt(0)) + '</button></div>' +
     '<div class="seg"><button data-act="mode" data-v="sales" class="' + (S.mode === 'sales' ? 'on' : '') + '">Sales</button>' +
     '<button data-act="mode" data-v="account" class="' + (S.mode === 'account' ? 'on' : '') + '">Clients</button></div></header>' +
-    '<main>' + ({ today: viewToday, call: viewCall, log: viewLog, deals: viewDeals, sms: viewSms })[S.tab]() + '</main>' +
+    '<main><div class="mi">' + ({ today: viewToday, call: viewCall, log: viewLog, deals: viewDeals, sms: viewSms })[S.tab]() + '</div></main>' +
     '<nav>' + TABS.map(function (t) {
       return '<button data-act="tab" data-v="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[2] + t[1] +
         (t[0] === 'sms' && unread ? '<span class="badge">' + unread + '</span>' : '') + (t[0] === 'log' && missed ? '<span class="badge">' + missed + '</span>' : '') + '</button>';
     }).join('') + '</nav>';
   lastTab = S.tab;
+  keepScrollable();
   if (keep) document.querySelector('main').scrollTop = keep;
 }
 
@@ -378,7 +383,7 @@ function profileSheet() {
   sheet('<h2>' + esc(S.user.name) + '</h2><div class="sub">' + esc(S.user.email) + '</div>' +
     '<div class="card" style="margin-top:12px"><dl class="kv"><dt>Calendars</dt><dd>Google (work), GHL, personal (busy only)</dd><dt>Number</dt><dd>+1 (312) 555-0100 · SHAKEN/STIR ✓ · A2P ✓</dd><dt>Calls</dt><dd>via Lead Connector (GHL)</dd></dl></div>' +
     pushCard() +
-    '<p class="sub">This is a demo: data is fictional; SMS and summaries are simulated. Changes are stored on this device only. ' + VERSION + '</p>' +
+    '<p class="sub">This is a demo: data is fictional; SMS and summaries are simulated. Changes are stored on this device only.</p><p class="small" style="color:var(--mute)!important">' + VERSION + ' · ' + viewportInfo() + '</p>' +
     '<button class="btn ghost wide" data-act="reset" style="margin-bottom:8px">Reset demo data</button>' +
     '<button class="btn ghost wide" data-act="logout">Sign out</button>');
   $('#sheet').dataset.kind = 'profile';
