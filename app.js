@@ -1,6 +1,8 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-v1';
+// Сервер push (push/server.mjs на VPS). Пусто = push выключен.
+var PUSH_API = 'https://push.hor1zon.tech';
 var C = DEMO.contacts;
 var S; // состояние (копия демо-данных + действия пользователя), хранится в localStorage
 
@@ -40,8 +42,99 @@ function boot() {
 function start() {
   if (!S.user) return renderLogin();
   render();
-  schedulePush(1500);
+  if (!openFromHash()) schedulePush(1500);
 }
+
+// Переход из системного уведомления: ./#ev=e1 или ./#c=lakeview
+function openFromHash() {
+  var m = location.hash.match(/^#(ev|c)=([\w-]+)/);
+  if (!m || !S.user) return false;
+  history.replaceState(null, '', location.pathname);
+  if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function () {});
+  var e = m[1] === 'ev' && DEMO.events.filter(function (x) { return x.id === m[2]; })[0];
+  if (e) {
+    if (S.mode !== e.mode) { S.mode = e.mode; save(); render(); }
+    if (e.type === 'sms') threadSheet(e.c); else contactSheet(e.c, e);
+  } else if (C[m[2]]) contactSheet(m[2]);
+  return true;
+}
+window.addEventListener('hashchange', openFromHash);
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (ev) {
+  if (ev.data && ev.data.open) { location.hash = new URL(ev.data.open).hash; openFromHash(); }
+});
+document.addEventListener('visibilitychange', function () { if (!document.hidden && navigator.clearAppBadge) navigator.clearAppBadge().catch(function () {}); });
+
+// ---------- настоящие push-уведомления ----------
+function pushState() {
+  if (!PUSH_API || PUSH_API.indexOf('http') !== 0) return 'nosrv';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    var standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+    return /iPhone|iPad/.test(navigator.userAgent) && !standalone ? 'install' : 'unsupported';
+  }
+  if (Notification.permission === 'denied') return 'denied';
+  return S.pushSub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+function api(path, body) {
+  return fetch(PUSH_API + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)
+    .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); });
+}
+function b64uToU8(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); var b = atob(s + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, function (c) { return c.charCodeAt(0); }); }
+
+function enablePush() {
+  // Разрешение спрашиваем только по нажатию: иначе iOS откажет
+  Notification.requestPermission().then(function (p) {
+    if (p !== 'granted') throw new Error('Уведомления не разрешены');
+    return Promise.all([navigator.serviceWorker.ready, api('/vapid')]);
+  }).then(function (r) {
+    return r[0].pushManager.getSubscription().then(function (old) {
+      return old || r[0].pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToU8(r[1].key) });
+    });
+  }).then(function (sub) {
+    S.pushSub = sub.toJSON(); save();
+    return scheduleDay();
+  }).then(function (n) {
+    rerenderOpen(); toast('Уведомления включены · напоминаний на сегодня: ' + n);
+  }).catch(function (e) { toast('Не получилось: ' + e.message); rerenderOpen(); });
+}
+function disablePush() {
+  var sub = S.pushSub; S.pushSub = null; save(); rerenderOpen();
+  if (sub) api('/cancel', { sub: sub }).catch(function () {});
+  navigator.serviceWorker.ready.then(function (r) { return r.pushManager.getSubscription(); }).then(function (s) { if (s) s.unsubscribe(); });
+  toast('Уведомления выключены');
+}
+// Напоминания по делам дня: сервер пришлет их в нужную минуту, даже если приложение закрыто
+function scheduleDay() {
+  if (!S.pushSub) return Promise.resolve(0);
+  var now = new Date(), items = DEMO.events.filter(function (e) { return !S.done[e.id]; }).map(function (e) {
+    var t = e.time.split(':'), d = new Date(now); d.setHours(+t[0], +t[1], 0, 0);
+    var c = C[e.c];
+    return { delay: Math.round((d - now) / 1000), title: 'Apex · ' + (e.type === 'meet' ? 'встреча' : e.type === 'sms' ? 'новое SMS' : 'пора звонить'),
+      body: c.company + ' · ' + e.k + '. ' + e.s, url: './#ev=' + e.id, tag: e.id };
+  }).filter(function (x) { return x.delay > 30; });
+  return api('/schedule', { sub: S.pushSub, items: items, replace: true }).then(function (r) { return r.scheduled; });
+}
+function pushLater(sec, title, body, url, tag) {
+  if (!S.pushSub) return Promise.reject(new Error('уведомления не включены'));
+  return api('/schedule', { sub: S.pushSub, items: [{ delay: sec, title: title, body: body, url: url, tag: tag }] });
+}
+function testPush() {
+  var c = C.lakeview;
+  pushLater(60, 'Apex · пора звонить', c.company + ' · обещал перезвонить. Прошлый раз: ' + lastOf('lakeview'), './#ev=e1', 'test')
+    .then(function () { toast('Придет через 1-2 минуты. Можно закрыть приложение и заблокировать телефон'); })
+    .catch(function (e) { toast('Ошибка: ' + e.message); });
+}
+function pushCard() {
+  var st = pushState();
+  if (st === 'nosrv' || st === 'unsupported') return '';
+  var t = {
+    install: ['Уведомления', 'На iPhone системные уведомления работают только у приложения на экране «Домой». Установи его и открой с иконки.', ''],
+    denied: ['Уведомления запрещены', 'Включи их в Настройках → Уведомления → Apex.', ''],
+    off: ['Системные уведомления', 'Напоминания придут на заблокированный экран в нужную минуту, даже когда приложение закрыто.', '<button class="btn wide" data-act="push-on">Включить уведомления</button>'],
+    on: ['Уведомления включены', 'Напоминания по делам дня запланированы на сервере.', '<div class="row"><button class="btn ghost" style="flex:1" data-act="push-test">Тест через 1 мин</button><button class="btn ghost" style="flex:1" data-act="push-off">Выключить</button></div>'],
+  }[st];
+  return '<div class="card"><div class="ttl">' + t[0] + '</div><div class="sub" style="margin:2px 0 ' + (t[2] ? '10px' : '0') + '">' + t[1] + '</div>' + t[2] + '</div>';
+}
+function rerenderOpen() { if ($('#sheet') && $('#sheet').dataset.kind === 'profile') profileSheet(); else render(); }
 
 // ---------- вход ----------
 function renderLogin() {
@@ -88,7 +181,7 @@ function viewToday() {
   var n = nowHM();
   items.push({ t: n, html: '<div class="nowline">' + n + '</div>', now: 1 });
   items.sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : (a.now ? -1 : 1); });
-  return '<div class="prog"><span><b>' + plural(calls, 'дело', 'дела', 'дел') + '</b></span><span><b>' + plural(meets, 'встреча', 'встречи', 'встреч') + '</b></span><span><b>' + done + '</b> сделано</span></div>' +
+  return (pushState() === 'on' ? '' : pushCard()) + '<div class="prog"><span><b>' + plural(calls, 'дело', 'дела', 'дел') + '</b></span><span><b>' + plural(meets, 'встреча', 'встречи', 'встреч') + '</b></span><span><b>' + done + '</b> сделано</span></div>' +
     '<div class="tl">' + items.map(function (i) { return i.html; }).join('') + '</div>';
 }
 
@@ -196,9 +289,11 @@ function threadSheet(k) {
 function profileSheet() {
   sheet('<h2>' + esc(S.user.name) + '</h2><div class="sub">' + esc(S.user.email) + '</div>' +
     '<div class="card" style="margin-top:12px"><dl class="kv"><dt>Календари</dt><dd>Google (рабочий), GHL, личный (только занятость)</dd><dt>Номер</dt><dd>+1 (312) 555-0100 · SHAKEN/STIR ✓ · A2P ✓</dd><dt>Звонки</dt><dd>через Lead Connector (GHL)</dd></dl></div>' +
+    pushCard() +
     '<p class="sub">Это демо: данные вымышленные, звонки, SMS и итоги имитируются. Изменения хранятся только на этом устройстве.</p>' +
     '<button class="btn ghost wide" data-act="reset" style="margin-bottom:8px">Сбросить демо-данные</button>' +
     '<button class="btn ghost wide" data-act="logout">Выйти</button>');
+  $('#sheet').dataset.kind = 'profile';
 }
 
 // ---------- звонок (мок Lead Connector) и итог ----------
@@ -270,7 +365,7 @@ function confirmOutcome() {
   x.sm.tasks.forEach(function (t) { S.promises.unshift({ id: 'n' + (S.seq++), c: x.k, text: t[0], due: date, owner: t[1], done: false }); });
   (S.hist[x.k] = S.hist[x.k] || []).unshift(['сегодня ' + nowHM(), 'Звонок', out + (x.sm.text ? '. ' + x.sm.text : '') + ' Дальше: ' + next + ', ' + date + '.']);
   (S.last = S.last || {})[x.k] = x.sm.text || ('Не дозвонился ' + nowHM() + '.');
-  save(); closeSheet(); render();
+  save(); closeSheet(); render(); scheduleDay().catch(function () {});
   toast('Итог в карточке CRM · ' + plural(x.sm.tasks.length, 'задача создана', 'задачи созданы', 'задач создано'));
 }
 
@@ -311,7 +406,7 @@ document.addEventListener('click', function (ev) {
     var e = DEMO.events.filter(function (x) { return x.id === d.id; })[0];
     if (e.type === 'sms') threadSheet(e.c); else contactSheet(e.c, e);
   }
-  else if (a === 'markdone') { S.done[d.id] = true; save(); closeSheet(); render(); toast('Отмечено'); }
+  else if (a === 'markdone') { S.done[d.id] = true; save(); closeSheet(); render(); toast('Отмечено'); scheduleDay().catch(function () {}); }
   else if (a === 'call') startCall(d.c, d.id);
   else if (a === 'endcall') endCall(d.c, d.id);
   else if (a === 'chip') { document.querySelectorAll('#ochips button').forEach(function (x) { x.classList.toggle('on', x === b); }); }
@@ -329,10 +424,18 @@ document.addEventListener('click', function (ev) {
     DEMO.events.forEach(function (x) { if (x.c === d.c && x.type === 'sms') S.done[x.id] = true; });
     save(); threadSheet(d.c); toast('Отправлено через GHL с рабочего номера');
   }
-  else if (a === 'snooze') { hidePush(); var t15 = new Date(Date.now() + 15 * 60000); toast('Напомню в ' + pad(t15.getHours()) + ':' + pad(t15.getMinutes()) + ' (в демо через 20 сек)'); schedulePush(20000); }
+  else if (a === 'snooze') {
+    hidePush(); var t15 = new Date(Date.now() + 15 * 60000), hm = pad(t15.getHours()) + ':' + pad(t15.getMinutes());
+    var pe = DEMO.events.filter(function (x) { return x.type === 'promised' && !S.done[x.id]; })[0];
+    if (S.pushSub && pe) { pushLater(900, 'Apex · пора звонить', C[pe.c].company + ' · ' + pe.k + ' (отложено)', './#ev=' + pe.id, pe.id + '-snooze'); toast('Напомню в ' + hm + ' системным уведомлением'); }
+    else { toast('Напомню в ' + hm + ' (в демо через 20 сек)'); schedulePush(20000); }
+  }
   else if (a === 'profile') profileSheet();
+  else if (a === 'push-on') enablePush();
+  else if (a === 'push-off') disablePush();
+  else if (a === 'push-test') testPush();
   else if (a === 'reset') { var u = S.user; S = fresh(); S.user = u; save(); closeSheet(); render(); toast('Демо-данные сброшены'); schedulePush(1500); }
-  else if (a === 'logout') { S.user = null; save(); closeSheet(); hidePush(); renderLogin(); }
+  else if (a === 'logout') { if (S.pushSub) disablePush(); S.user = null; save(); closeSheet(); hidePush(); renderLogin(); }
 });
 
 boot();

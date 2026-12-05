@@ -1,0 +1,18 @@
+[Unit]
+Description=Apex bridge push server
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/apex-push
+EnvironmentFile=/opt/apex-push/.env
+ExecStart=/usr/bin/env node server.mjs
+Restart=always
+User=apexpush
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/apex-push
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
