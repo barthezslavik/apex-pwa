@@ -7,10 +7,17 @@ var C = DEMO.contacts;
 var S; // состояние (копия демо-данных + действия пользователя), хранится в localStorage
 
 function fresh() {
-  return { user: null, mode: 'sales', tab: 'today', done: {}, promises: clone(DEMO.promises), sms: clone(DEMO.sms), hist: {}, seq: 1 };
+  return { user: null, mode: 'sales', tab: 'today', done: {}, promises: clone(DEMO.promises), sms: clone(DEMO.sms), hist: {}, seq: 1, calls: seedCalls(), cf: 'all' };
 }
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
-function load() { try { S = JSON.parse(localStorage.getItem(KEY)) || fresh(); } catch (e) { S = fresh(); } }
+function seedCalls() {
+  var now = Date.now();
+  return DEMO.calls.map(function (x, i) { var y = clone(x); y.id = 'k' + i; y.ts = now - x.ago * 60000; delete y.ago; return y; });
+}
+function load() {
+  try { S = JSON.parse(localStorage.getItem(KEY)) || fresh(); } catch (e) { S = fresh(); }
+  if (!S.calls) { S.calls = seedCalls(); S.cf = 'all'; } // миграция со старой версии демо
+}
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 function lastOf(k) { return (S.last && S.last[k]) || C[k].last; }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -25,6 +32,7 @@ var ICON = {
   call: '<svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg>',
   deals: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h9"/></svg>',
   sms: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  log: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
 };
 
 // ---------- запуск ----------
@@ -146,10 +154,11 @@ function renderLogin() {
 }
 
 // ---------- основной экран ----------
-var TABS = [['today', 'Сегодня', ICON.today], ['call', 'Позвонить', ICON.call], ['deals', 'Договоренности', ICON.deals], ['sms', 'SMS', ICON.sms]];
+var TABS = [['today', 'Сегодня', ICON.today], ['call', 'Позвонить', ICON.call], ['log', 'Звонки', ICON.log], ['deals', 'Дела', ICON.deals], ['sms', 'SMS', ICON.sms]];
 
 function render() {
   var d = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  var missed = S.calls.filter(function (x) { return x.dir === 'missed' && !x.seen; }).length;
   var unread = Object.keys(S.sms).reduce(function (n, k) { return n + (S.sms[k].unread || 0); }, 0);
   $('#root').innerHTML =
     '<header class="top"><div class="top-row"><div><small>' + esc(d.charAt(0).toUpperCase() + d.slice(1)) + '</small>' +
@@ -157,10 +166,10 @@ function render() {
     '<button class="ava" data-act="profile">' + esc(S.user.name.charAt(0)) + '</button></div>' +
     '<div class="seg"><button data-act="mode" data-v="sales" class="' + (S.mode === 'sales' ? 'on' : '') + '">Продажи</button>' +
     '<button data-act="mode" data-v="account" class="' + (S.mode === 'account' ? 'on' : '') + '">Клиенты</button></div></header>' +
-    '<main>' + ({ today: viewToday, call: viewCall, deals: viewDeals, sms: viewSms })[S.tab]() + '</main>' +
+    '<main>' + ({ today: viewToday, call: viewCall, log: viewLog, deals: viewDeals, sms: viewSms })[S.tab]() + '</main>' +
     '<nav>' + TABS.map(function (t) {
       return '<button data-act="tab" data-v="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[2] + t[1] +
-        (t[0] === 'sms' && unread ? '<span class="badge">' + unread + '</span>' : '') + '</button>';
+        (t[0] === 'sms' && unread ? '<span class="badge">' + unread + '</span>' : '') + (t[0] === 'log' && missed ? '<span class="badge">' + missed + '</span>' : '') + '</button>';
     }).join('') + '</nav>';
 }
 
@@ -209,6 +218,63 @@ function viewCall() {
         (done ? '<span class="tag green">Сделано</span>' : '<button class="btn" data-act="call" data-c="' + r[0] + '" data-id="' + r[2] + '">' + ICON.phone + 'Позвонить</button>') + '</div></div>';
     }).join('') : '<div class="empty">Пусто</div>');
   }).join('');
+}
+
+// ---------- журнал звонков и набор номера ----------
+function who(x) { return x.c ? C[x.c] : { company: x.phone, person: 'Номер не в CRM', role: '', phone: x.phone, points: 0 }; }
+function dur(s) { return s ? Math.floor(s / 60) + ':' + pad(s % 60) : '0:00'; }
+function dayLabel(ts) {
+  var d = new Date(ts), t = new Date(); t.setHours(0, 0, 0, 0);
+  var diff = Math.round((t - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  return diff === 0 ? 'Сегодня' : diff === 1 ? 'Вчера' : d.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+function hm(ts) { var d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+var DIR = {
+  in: ['Входящий', '<svg viewBox="0 0 24 24" class="dir in"><path d="M17 7 7 17M7 9v8h8"/></svg>'],
+  out: ['Исходящий', '<svg viewBox="0 0 24 24" class="dir out"><path d="M7 17 17 7M9 7h8v8"/></svg>'],
+  missed: ['Пропущенный', '<svg viewBox="0 0 24 24" class="dir missed"><path d="M17 7 7 17M7 9v8h8"/></svg>'],
+};
+function findContact(ph) {
+  var d = String(ph).replace(/\D/g, '').slice(-10);
+  return Object.keys(C).filter(function (k) { return C[k].phone.replace(/\D/g, '').slice(-10) === d; })[0] || null;
+}
+function viewLog() {
+  var f = S.cf || 'all';
+  var list = S.calls.slice().sort(function (a, b) { return b.ts - a.ts; }).filter(function (x) { return f === 'all' || x.dir === f; });
+  var chips = [['all', 'Все'], ['in', 'Входящие'], ['out', 'Исходящие'], ['missed', 'Пропущенные']].map(function (c) {
+    return '<button data-act="cf" data-v="' + c[0] + '" class="' + (f === c[0] ? 'on' : '') + '">' + c[1] + '</button>';
+  }).join('');
+  var html = '<div class="card dial"><input id="dialnum" type="tel" inputmode="tel" autocomplete="tel" placeholder="Набрать номер"><button class="btn" data-act="dial">' + ICON.phone + 'Позвонить</button></div>' +
+    '<div class="chips" style="margin:4px 0 10px">' + chips + '</div>', day = '';
+  list.forEach(function (x) {
+    var l = dayLabel(x.ts); if (l !== day) { day = l; html += '<h3>' + esc(l) + '</h3>'; }
+    var w = who(x), st = x.dir === 'missed' ? '<span class="tag red">пропущен</span>' : x.noanswer ? '<span class="tag">не ответил</span>' :
+      x.personal ? '<span class="tag orange">с телефона</span>' : x.rec ? '<span class="tag green">запись</span>' : '<span class="tag">нет записи</span>';
+    html += '<div class="card row' + (x.dir === 'missed' && !x.seen ? ' unseen' : '') + '"><span class="dirw">' + DIR[x.dir][1] + '</span>' +
+      '<div class="grow" data-act="callinfo" data-id="' + x.id + '"><div class="ttl' + (x.dir === 'missed' ? ' red' : '') + '">' + esc(w.company) + '</div>' +
+      '<div class="sub">' + esc(w.person) + ' · ' + hm(x.ts) + (x.dur ? ' · ' + dur(x.dur) : '') + ' ' + st + '</div></div>' +
+      '<button class="iconbtn" data-act="call" data-c="' + (x.c || '') + '" data-ph="' + esc(w.phone) + '" aria-label="Перезвонить">' + ICON.phone + '</button></div>';
+  });
+  return html + (list.length ? '' : '<div class="empty">Нет звонков</div>');
+}
+function callInfoSheet(id) {
+  var x = S.calls.filter(function (y) { return y.id === id; })[0]; if (!x) return;
+  if (x.dir === 'missed' && !x.seen) { x.seen = true; save(); render(); }
+  var w = who(x);
+  sheet('<div class="row"><span class="dirw">' + DIR[x.dir][1] + '</span><div class="grow"><h2>' + esc(w.company) + '</h2>' +
+    '<div class="sub">' + esc(w.person) + (w.role ? ', ' + esc(w.role) : '') + ' · ' + esc(w.phone) + '</div></div></div>' +
+    '<div class="card" style="margin-top:12px"><dl class="kv"><dt>Звонок</dt><dd>' + DIR[x.dir][0] + (x.noanswer ? ', не ответил' : '') + '</dd>' +
+    '<dt>Когда</dt><dd>' + esc(dayLabel(x.ts)) + ', ' + hm(x.ts) + '</dd>' + (x.dur ? '<dt>Длительность</dt><dd>' + (x.personal ? '≈ ' : '') + dur(x.dur) + '</dd>' : '') +
+    '<dt>Линия</dt><dd>' + (x.personal ? 'с этого телефона (tel:)' : 'рабочий номер Apex · GHL') + '</dd></dl></div>' +
+    (x.sum ? '<div class="card"><div class="ai">' + (x.personal ? 'Заметка' : '✦ Итог') + '</div><div style="margin-top:4px">' + esc(x.sum) + '</div></div>' :
+      '<div class="card"><span class="tag">нет записи</span> <span class="sub">' + (x.dir === 'missed' ? 'Звонок пропущен' : x.personal ? 'Звонки с телефона не записываются' : 'Разговора не было') + '</span></div>') +
+    '<div class="row" style="margin-top:12px"><button class="btn" style="flex:1" data-act="call" data-c="' + (x.c || '') + '" data-ph="' + esc(w.phone) + '">' + ICON.phone + 'Перезвонить</button>' +
+    (x.c ? '<button class="btn ghost" style="flex:1" data-act="contact" data-c="' + x.c + '">Карточка</button>' : '') + '</div>');
+}
+function logCall(k, dir, sec, extra) {
+  var x = { id: 'k' + (S.seq++), c: k || null, dir: dir, ts: Date.now() - sec * 1000, dur: Math.round(sec), rec: false, sum: null };
+  for (var p in extra) x[p] = extra[p];
+  S.calls.push(x); save(); return x.id;
 }
 
 function myPromises() {
@@ -297,39 +363,40 @@ function profileSheet() {
 }
 
 // ---------- звонок (мок Lead Connector) и итог ----------
-var callT = null;
-function startCall(k, evId) {
+// ---------- настоящий звонок через телефон (tel:) ----------
+// Рабочая версия: звонок через Lead Connector / GHL с рабочего номера Apex и с записью.
+// Сейчас: звонит сам iPhone с SIM-карты, звонок попадает в «Недавние»; длительность считаем по времени вне приложения.
+var pending = null;
+function startCall(k, evId, ph) {
   closeSheet(); hidePush();
-  var c = C[k], t0 = Date.now();
-  // Рабочая версия: открыть контакт в Lead Connector (deep link проверить на телефоне) или tel: с рабочего номера.
-  var el = document.createElement('div'); el.className = 'call'; el.id = 'call';
-  el.innerHTML = '<div class="lc">' + esc(c.person.charAt(0)) + '</div><div class="who">' + esc(c.person) + '</div>' +
-    '<div class="via">' + esc(c.company) + ' · ' + esc(c.phone) + '</div><div class="via">Lead Connector · рабочий номер Apex</div>' +
-    '<div class="timer" id="ctimer">Соединение…</div><div class="rec" id="crec"></div>' +
-    '<button class="end" data-act="endcall" data-c="' + k + '" data-id="' + (evId || '') + '" aria-label="Завершить">' +
-    '<svg viewBox="0 0 24 24"><path d="M12 9c-1.6 0-3.1.3-4.6.7v3.1c0 .4-.2.7-.6.9-.9.5-1.8 1.1-2.6 1.8-.2.2-.4.3-.7.3s-.5-.1-.7-.3L.3 13c-.2-.2-.3-.4-.3-.7s.1-.5.3-.7C3.3 8.8 7.4 7 12 7s8.7 1.8 11.7 4.6c.2.2.3.4.3.7s-.1.5-.3.7l-2.5 2.5c-.2.2-.4.3-.7.3s-.5-.1-.7-.3c-.8-.7-1.7-1.3-2.6-1.8-.3-.2-.6-.5-.6-.9V9.7C15.1 9.3 13.6 9 12 9z"/></svg></button>';
-  document.body.appendChild(el);
-  callT = setInterval(function () {
-    var s = Math.floor((Date.now() - t0) / 1000);
-    if (s < 2) return;
-    $('#ctimer').textContent = pad(Math.floor((s - 2) / 60)) + ':' + pad((s - 2) % 60);
-    $('#crec').textContent = '● Запись · «Этот звонок записывается для улучшения качества обслуживания»';
-  }, 250);
-  el.dataset.t0 = t0;
+  var phone = k ? C[k].phone : ph;
+  var digits = String(phone || '').replace(/[^\d+]/g, '');
+  if (digits.replace(/\D/g, '').length < 7) return toast('Неверный номер');
+  if (!k) k = findContact(phone);
+  pending = { k: k, evId: evId || null, ph: phone, t0: Date.now(), left: false };
+  sessionStorage.setItem('pendingCall', JSON.stringify(pending));
+  (window.__dialHook || function (u) { location.href = u; })('tel:' + digits); // хук только для автотестов
+  // Если iOS-окно «Позвонить?» отменили, приложение не уходит в фон — звонка не было
+  setTimeout(function () { if (pending && !pending.left && !document.hidden) { pending = null; sessionStorage.removeItem('pendingCall'); } }, 6000);
 }
+document.addEventListener('visibilitychange', function () {
+  if (!pending) { try { pending = JSON.parse(sessionStorage.getItem('pendingCall')); } catch (e) {} }
+  if (!pending) return;
+  if (document.hidden) { pending.left = true; pending.tl = pending.tl || Date.now(); sessionStorage.setItem('pendingCall', JSON.stringify(pending)); return; }
+  if (!pending.left) return;
+  var p = pending; pending = null; sessionStorage.removeItem('pendingCall');
+  var sec = Math.max(0, Math.round((Date.now() - (p.tl || p.t0)) / 1000) - 3);
+  var cid = logCall(p.k, 'out', sec, { phone: p.ph, personal: true });
+  render();
+  if (p.k) outcomeSheet(p.k, p.evId, sec < 15, cid, sec); else toast('Звонок записан в журнал · ≈ ' + dur(sec));
+});
 
-function endCall(k, evId) {
-  clearInterval(callT);
-  var el = $('#call'), dur = (Date.now() - Number(el.dataset.t0)) / 1000;
-  el.remove();
-  outcomeSheet(k, evId, dur < 4);
-}
-
-function outcomeSheet(k, evId, noAnswer) {
-  var c = C[k], sm = clone(DEMO.summaries[k] || DEMO.summaries._default);
-  if (noAnswer) sm = { text: '', outcome: 'Не дозвонился', next: 'Перезвонить', date: 'сегодня, через 2 часа', tasks: [['Перезвонить ' + c.person, 'Джастин']] };
-  var steps = noAnswer ? [['Звонок короче 4 сек: разговора не было', 1]] :
-    [['Забираем запись из GHL', 0], ['Транскрипт', 0], ['Итог и обещания', 0], ['Готово через 1 мин (норма: до 10)', 0]];
+function outcomeSheet(k, evId, noAnswer, cid, sec) {
+  var c = C[k];
+  var sm = noAnswer ? { text: '', outcome: 'Не дозвонился', next: 'Перезвонить', date: 'сегодня, через 2 часа', tasks: [['Перезвонить ' + c.person, 'Джастин']] }
+    : { text: '', outcome: 'Договорились', next: '', date: '', tasks: [] };
+  var steps = [['Звонок с телефона · ≈ ' + dur(sec || 0) + '. Записи нет, итог вручную', 1]];
+  noAnswer = true; // без записи: ИИ-итога нет
   sheet('<h2>Итог звонка</h2><div class="sub">' + esc(c.company) + ' · ' + esc(c.person) + '</div><div class="steps2" id="osteps">' +
     steps.map(function (s, i) { return '<div data-i="' + i + '" class="' + (s[1] ? 'ok' : '') + '">' + (s[1] ? '<span class="dot-ok"></span>' : '<span class="spin"></span>') + esc(s[0]) + '</div>'; }).join('') +
     '</div><div id="oform"></div>');
@@ -339,34 +406,36 @@ function outcomeSheet(k, evId, noAnswer) {
     if (row && !noAnswer) { row.className = 'ok'; row.firstChild.className = 'dot-ok'; }
     i++;
     if (!noAnswer && i < steps.length) return setTimeout(tick, 650);
-    renderOutcome(k, evId, sm, noAnswer);
+    renderOutcome(k, evId, sm, noAnswer, cid);
   })();
 }
 
-function renderOutcome(k, evId, sm, noAnswer) {
+function renderOutcome(k, evId, sm, noAnswer, cid) {
   var f = $('#oform'); if (!f) return;
   var outs = ['Договорились', 'Перезвонить', 'Отказ', 'Не дозвонился'];
-  f.innerHTML = (noAnswer ? '<div class="card"><span class="tag">нет записи</span> <span class="sub">Звонок сохранен в журнале без записи</span></div>' :
+  f.innerHTML = (noAnswer ? '<div class="field"><label>Заметка о разговоре</label><textarea id="onote" rows="3" placeholder="О чем договорились"></textarea></div>' :
     '<div class="card"><div class="ai">✦ Итог · ляжет в карточку CRM</div><div style="margin-top:4px">' + esc(sm.text) + '</div></div>') +
     '<h3>Исход</h3><div class="chips" id="ochips">' + outs.map(function (o) { return '<button data-act="chip" data-v="' + o + '" class="' + (o === sm.outcome ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</div>' +
     '<h3>Следующий шаг</h3><div class="field"><label>Что</label><input id="onext" value="' + esc(sm.next) + '"></div><div class="field"><label>Когда</label><input id="odate" value="' + esc(sm.date) + '"></div>' +
-    '<h3>Задачи в CRM</h3>' + sm.tasks.map(function (t) { return '<div class="card row"><div class="grow">' + esc(t[0]) + '</div><span class="tag ' + (t[1] === 'Джастин' ? 'orange' : 'blue') + '">' + esc(t[1]) + '</span></div>'; }).join('') +
-    '<div class="row" style="margin-top:12px"><button class="btn ghost" style="flex:1" data-act="voice" id="ovoice">🎙 Исправить голосом</button>' +
-    '<button class="btn ok" style="flex:1" data-act="confirm">Подтвердить</button></div>';
-  f._ctx = { k: k, evId: evId, sm: sm };
+    (sm.tasks.length ? '<h3>Задачи в CRM</h3>' : '') + sm.tasks.map(function (t) { return '<div class="card row"><div class="grow">' + esc(t[0]) + '</div><span class="tag ' + (t[1] === 'Джастин' ? 'orange' : 'blue') + '">' + esc(t[1]) + '</span></div>'; }).join('') +
+    '<button class="btn ok wide" style="margin-top:12px" data-act="confirm">Сохранить</button>';
+  f._ctx = { k: k, evId: evId, sm: sm, cid: cid };
 }
 
 function confirmOutcome() {
   var f = $('#oform'), x = f._ctx, c = C[x.k];
   var out = (document.querySelector('#ochips .on') || {}).dataset; out = out ? out.v : x.sm.outcome;
-  var next = $('#onext').value, date = $('#odate').value;
+  var next = $('#onext').value.trim(), date = $('#odate').value.trim(), note = $('#onote') ? $('#onote').value.trim() : '';
+  if (next && !x.sm.tasks.length) x.sm.tasks = [[next, 'Джастин']];
+  if (note) x.sm.text = note;
+  S.calls.forEach(function (y) { if (y.id === x.cid) { y.sum = note || null; if (out === 'Не дозвонился') y.noanswer = true; } });
   if (x.evId) S.done[x.evId] = true;
   S.promises.forEach(function (p) { if (p.c === x.k && p.owner === 'Джастин' && /ерезвон|озвон|огласовать/.test(p.text)) p.done = true; });
   x.sm.tasks.forEach(function (t) { S.promises.unshift({ id: 'n' + (S.seq++), c: x.k, text: t[0], due: date, owner: t[1], done: false }); });
-  (S.hist[x.k] = S.hist[x.k] || []).unshift(['сегодня ' + nowHM(), 'Звонок', out + (x.sm.text ? '. ' + x.sm.text : '') + ' Дальше: ' + next + ', ' + date + '.']);
-  (S.last = S.last || {})[x.k] = x.sm.text || ('Не дозвонился ' + nowHM() + '.');
+  (S.hist[x.k] = S.hist[x.k] || []).unshift(['сегодня ' + nowHM(), 'Звонок', out + (x.sm.text ? '. ' + x.sm.text : '') + (next ? ' Дальше: ' + next + (date ? ', ' + date : '') + '.' : '')]);
+  (S.last = S.last || {})[x.k] = x.sm.text || (out + ' · ' + nowHM() + '.');
   save(); closeSheet(); render(); scheduleDay().catch(function () {});
-  toast('Итог в карточке CRM · ' + plural(x.sm.tasks.length, 'задача создана', 'задачи созданы', 'задач создано'));
+  toast(x.sm.tasks.length ? 'Сохранено · ' + plural(x.sm.tasks.length, 'задача создана', 'задачи созданы', 'задач создано') : 'Сохранено в журнале');
 }
 
 // ---------- пуш-напоминание (мок; в рабочей версии — Web Push с сервера) ----------
@@ -407,8 +476,10 @@ document.addEventListener('click', function (ev) {
     if (e.type === 'sms') threadSheet(e.c); else contactSheet(e.c, e);
   }
   else if (a === 'markdone') { S.done[d.id] = true; save(); closeSheet(); render(); toast('Отмечено'); scheduleDay().catch(function () {}); }
-  else if (a === 'call') startCall(d.c, d.id);
-  else if (a === 'endcall') endCall(d.c, d.id);
+  else if (a === 'call') startCall(d.c || null, d.id, d.ph);
+  else if (a === 'dial') startCall(null, null, $('#dialnum').value);
+  else if (a === 'cf') { S.cf = d.v; save(); render(); }
+  else if (a === 'callinfo') callInfoSheet(d.id);
   else if (a === 'chip') { document.querySelectorAll('#ochips button').forEach(function (x) { x.classList.toggle('on', x === b); }); }
   else if (a === 'voice') {
     b.textContent = '● Слушаю…'; b.disabled = true;

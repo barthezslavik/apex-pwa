@@ -134,6 +134,17 @@ nav button.on{color:var(--acc)}
 .push .acts .btn{flex:1}
 .toast{position:fixed;left:50%;bottom:calc(84px + var(--sb));transform:translateX(-50%);z-index:40;background:#14202B;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:90vw;text-align:center;animation:fade .2s}
 
+/* журнал звонков */
+.dial{display:flex;gap:8px;align-items:center;padding:8px 8px 8px 14px}
+.dial input{flex:1;min-width:0;border:0;outline:0;font:inherit;font-size:17px;background:none;color:var(--ink)}
+.dirw{width:22px;flex:none;display:grid;place-items:center}
+.dir{width:20px;height:20px;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.dir.in{stroke:var(--blue)}.dir.out{stroke:var(--ok)}.dir.missed{stroke:var(--red)}
+.ttl.red{color:var(--red)}
+.card.unseen{border-color:#F1C3BA}
+.iconbtn{width:40px;height:40px;border-radius:50%;background:#FCEBDD;color:var(--acc);display:grid;place-items:center;flex:none}
+.iconbtn svg{width:19px;height:19px}
+nav button{font-size:10.5px}
 @keyframes up{from{transform:translateY(100%)}}
 @keyframes fade{from{opacity:0}}
 @keyframes drop{from{transform:translateY(-130%)}}

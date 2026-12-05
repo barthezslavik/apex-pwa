@@ -1,6 +1,6 @@
 // Кэширует приложение целиком, чтобы оно открывалось и без сети.
-const CACHE = 'apex-bridge-v5';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=3', 'data.js?v=3', 'app.js?v=3',
+const CACHE = 'apex-bridge-v6';
+const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=4', 'data.js?v=4', 'app.js?v=4',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
