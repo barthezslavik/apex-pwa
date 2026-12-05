@@ -1,6 +1,7 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
+var VERSION = 'v9';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 var C = DEMO.contacts;
@@ -34,6 +35,23 @@ var ICON = {
   sms: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
   log: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
 };
+
+// ---------- app height ----------
+// iOS standalone sometimes reports a viewport shorter than the screen (gap under the tab bar).
+// In standalone mode the app always fills the whole screen, so size it from the screen itself.
+var STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function fitHeight() {
+  var h = window.innerHeight;
+  if (STANDALONE && screen.height && screen.width) {
+    var portrait = matchMedia('(orientation: portrait)').matches;
+    h = Math.max(h, portrait ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width));
+  }
+  document.documentElement.style.setProperty('--app-h', h + 'px');
+}
+fitHeight();
+window.addEventListener('resize', fitHeight);
+window.addEventListener('orientationchange', function () { setTimeout(fitHeight, 300); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) fitHeight(); });
 
 // ---------- boot ----------
 function boot() {
@@ -360,7 +378,7 @@ function profileSheet() {
   sheet('<h2>' + esc(S.user.name) + '</h2><div class="sub">' + esc(S.user.email) + '</div>' +
     '<div class="card" style="margin-top:12px"><dl class="kv"><dt>Calendars</dt><dd>Google (work), GHL, personal (busy only)</dd><dt>Number</dt><dd>+1 (312) 555-0100 · SHAKEN/STIR ✓ · A2P ✓</dd><dt>Calls</dt><dd>via Lead Connector (GHL)</dd></dl></div>' +
     pushCard() +
-    '<p class="sub">This is a demo: data is fictional; SMS and summaries are simulated. Changes are stored on this device only.</p>' +
+    '<p class="sub">This is a demo: data is fictional; SMS and summaries are simulated. Changes are stored on this device only. ' + VERSION + '</p>' +
     '<button class="btn ghost wide" data-act="reset" style="margin-bottom:8px">Reset demo data</button>' +
     '<button class="btn ghost wide" data-act="logout">Sign out</button>');
   $('#sheet').dataset.kind = 'profile';
