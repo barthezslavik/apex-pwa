@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<title>Apex · Мост</title>
+<title>Apex Bridge</title>
 <meta name="theme-color" content="#14202B">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -12,27 +12,29 @@
 <meta name="apple-mobile-web-app-title" content="Apex">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<link rel="stylesheet" href="app.css?v=4">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
+<link rel="stylesheet" href="app.css?v=5">
 </head>
 <body>
 
-<!-- Открыто в Safari, а не с экрана «Домой»: инструкция по установке -->
+<!-- Opened in Safari rather than from the Home Screen: install instructions -->
 <div id="install" class="screen dark" hidden>
   <img src="icons/icon-192.png" alt="">
-  <h1>Apex · Мост</h1>
-  <p>Добавь на экран «Домой», чтобы открывать как приложение:</p>
+  <h1>Apex Bridge</h1>
+  <p>Add it to your Home Screen to use it as an app:</p>
   <ol class="steps">
-    <li>Нажми <b>«Поделиться»</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M7 11H5.5A1.5 1.5 0 0 0 4 12.5v7A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> в Safari. Если кнопки не видно, сначала нажми <b>☰</b> или <b>•••</b> рядом с адресом</li>
-    <li>Выбери <b>«На экран „Домой“»</b></li>
-    <li>Нажми <b>«Добавить»</b></li>
+    <li>Tap <b>Share</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M7 11H5.5A1.5 1.5 0 0 0 4 12.5v7A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> in Safari. If you don't see it, tap <b>☰</b> or <b>•••</b> next to the address first</li>
+    <li>Choose <b>Add to Home Screen</b></li>
+    <li>Tap <b>Add</b></li>
   </ol>
-  <button class="link" id="open-anyway" type="button">Открыть без установки</button>
+  <button class="link" id="open-anyway" type="button">Open without installing</button>
 </div>
 
 <div id="root"></div>
 
-<script src="data.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="data.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

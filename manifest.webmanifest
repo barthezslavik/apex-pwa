@@ -1,7 +1,7 @@
 {
-  "name": "Apex · Мост",
+  "name": "Apex Bridge",
   "short_name": "Apex",
-  "lang": "ru",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

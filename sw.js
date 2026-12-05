@@ -1,7 +1,7 @@
-// Кэширует приложение целиком, чтобы оно открывалось и без сети.
-const CACHE = 'apex-bridge-v6';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=4', 'data.js?v=4', 'app.js?v=4',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+// Caches the whole app so it opens offline.
+const CACHE = 'apex-bridge-v7';
+const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=5', 'data.js?v=5', 'app.js?v=5',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon.svg', 'icons/favicon-32.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -11,7 +11,7 @@ self.addEventListener('activate', e => {
     .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
-// Системные уведомления с сервера push
+// Notifications from the push server
 self.addEventListener('push', e => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch (_) { m = { body: e.data && e.data.text() }; }
@@ -35,7 +35,7 @@ self.addEventListener('notificationclick', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // network-first, чтобы обновления оболочки подхватывались сразу
+  // network-first so shell updates are picked up right away
   e.respondWith(fetch(e.request)
     .then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
     .catch(() => caches.match(e.request).then(r => r || caches.match('index.html'))));

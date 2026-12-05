@@ -1,5 +1,5 @@
-// Сервер push для VPS (Node 20+). Тот же API, что у worker.js, без зависимостей.
-// Хранит очередь в jobs.json, проверяет ее каждые 15 секунд. Слушает 127.0.0.1, наружу через Caddy (HTTPS).
+// Push server for the VPS (Node 20+). Same API as worker.js, no dependencies.
+// Keeps the queue in jobs.json and checks it every 15 seconds. Listens on 127.0.0.1; exposed via the reverse proxy (HTTPS).
 import http from 'node:http';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -8,7 +8,7 @@ import { sendPush } from './worker.js';
 const PORT = Number(process.env.PORT || 8790);
 const DB = process.env.DB || new URL('./jobs.json', import.meta.url).pathname;
 const env = { VAPID_PUBLIC: process.env.VAPID_PUBLIC, VAPID_PRIVATE: process.env.VAPID_PRIVATE, VAPID_SUBJECT: process.env.VAPID_SUBJECT || 'https://barthezslavik.github.io/apex-pwa/' };
-if (!env.VAPID_PUBLIC || !env.VAPID_PRIVATE) { console.error('VAPID_PUBLIC/VAPID_PRIVATE не заданы'); process.exit(1); }
+if (!env.VAPID_PUBLIC || !env.VAPID_PRIVATE) { console.error('VAPID_PUBLIC/VAPID_PRIVATE are not set'); process.exit(1); }
 const ORIGINS = ['https://barthezslavik.github.io', 'http://localhost:8766'];
 const MAX_DELAY = 24 * 3600;
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|googleapis\.com|mozilla\.com|notify\.windows\.com|mozaws\.net)$/;
@@ -26,7 +26,7 @@ async function send(sub, msg) {
   try { await sendPush(env, sub, msg); }
   catch (e) {
     console.log('push failed', e.message);
-    if (/push (404|410)/.test(e.message)) { const id = sid(sub); jobs = jobs.filter(j => j.sid !== id); persist(); } // подписка умерла
+    if (/push (404|410)/.test(e.message)) { const id = sid(sub); jobs = jobs.filter(j => j.sid !== id); persist(); } // subscription is gone
     throw e;
   }
 }

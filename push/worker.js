@@ -1,9 +1,9 @@
-// Web Push для Apex · Мост. Используется server.mjs на VPS; default-экспорт годится и как Cloudflare Worker.
-// Хранит подписки и запланированные уведомления в KV, раз в минуту (cron) отправляет наступившие.
-// Web Push: шифрование aes128gcm (RFC 8291) и VAPID (RFC 8292) на WebCrypto, без зависимостей.
+// Web Push for Apex Bridge. Used by server.mjs on the VPS; the default export also works as a Cloudflare Worker.
+// As a Worker: keeps scheduled notifications in KV and sends due ones every minute (cron).
+// Web Push: aes128gcm encryption (RFC 8291) and VAPID (RFC 8292) on WebCrypto, no dependencies.
 
 const ALLOWED_ORIGINS = ['https://barthezslavik.github.io', 'http://localhost:8766'];
-const MAX_DELAY = 24 * 3600; // сек
+const MAX_DELAY = 24 * 3600; // sec
 
 export default {
   async fetch(req, env) {
@@ -60,7 +60,7 @@ export default {
       const page = await env.JOBS.list({ prefix: 'job:', cursor });
       for (const k of page.keys) {
         const due = Number(k.name.split(':')[1]);
-        if (due > now) return; // ключи отсортированы по времени
+        if (due > now) return; // keys are sorted by time
         const job = await env.JOBS.get(k.name, 'json');
         await env.JOBS.delete(k.name);
         if (job) await sendPush(env, job.sub, job.msg).catch(e => console.log('push failed', e.message));
@@ -74,7 +74,7 @@ function checkSub(sub) {
   const ok = sub && typeof sub.endpoint === 'string' && sub.keys && sub.keys.p256dh && sub.keys.auth;
   if (!ok) throw Object.assign(new Error('bad subscription'), { status: 400 });
   const host = new URL(sub.endpoint).hostname;
-  // только известные push-сервисы, чтобы воркер не стал прокси на произвольные адреса
+  // known push services only, so the server is not an open proxy
   if (!/(^|\.)(push\.apple\.com|googleapis\.com|mozilla\.com|notify\.windows\.com|mozaws\.net)$/.test(host))
     throw Object.assign(new Error('unknown push service'), { status: 400 });
 }
@@ -121,7 +121,7 @@ async function vapidJwt(env, aud) {
   return unsigned + '.' + b64u(new Uint8Array(sig));
 }
 
-// RFC 8291: aes128gcm, одна запись
+// RFC 8291: aes128gcm, single record
 export async function encrypt(plain, uaPublic, authSecret) {
   const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
