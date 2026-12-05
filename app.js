@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
-var VERSION = 'v11';
+var VERSION = 'v12';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 var C = DEMO.contacts;
@@ -56,8 +56,67 @@ function safe() {
 }
 
 // ---------- boot ----------
+// ---------- backend (server/): optional, turned on from the profile ----------
+// In demo deployments the server runs on mock GHL data and allows a dev sign-in; with real
+// credentials it redirects to Google sign-in limited to @apexlocallabs.com.
+function srv(path, body) {
+  var h = { 'Authorization': 'Bearer ' + ((S.srv && S.srv.token) || '') };
+  if (body) h['Content-Type'] = 'application/json';
+  return fetch(PUSH_API + path, body ? { method: 'POST', headers: h, body: JSON.stringify(body) } : { headers: h })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) {
+      if (r.status === 401 && S.srv) { S.srv = null; save(); }
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
+}
+function srvConnect() {
+  fetch(PUSH_API + '/api/health').then(function (r) { return r.json(); }).then(function (h) {
+    if (!h.devLogin) { location.href = PUSH_API + '/auth/google?return=' + encodeURIComponent(location.href.split('#')[0]); return; }
+    return fetch(PUSH_API + '/auth/dev', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: S.user && S.user.email }) })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        if (!j.token) throw new Error(j.error || 'sign-in failed');
+        S.srv = { token: j.token }; save();
+        if (S.pushSub) srv('/api/push/subscribe', { sub: S.pushSub }).catch(function () {});
+        return srvSync(true);
+      });
+  }).catch(function (e) { toast('Server: ' + e.message); });
+}
+function srvDisconnect() { if (S.srv) srv('/api/logout', {}).catch(function () {}); S.srv = null; save(); rerenderOpen(); toast('Disconnected from the server'); }
+function srvSync(loud) {
+  if (!S.srv) return Promise.resolve();
+  return srv('/api/day').then(function (d) {
+    var added = 0;
+    Object.keys(d.contacts || {}).forEach(function (id) {
+      if (C[id]) return;
+      var c = d.contacts[id];
+      C[id] = { company: c.company, person: c.person, phone: c.phone, mode: 'sales', points: 0, role: '', last: '', goals: '', problems: '', decides: '', prefers: '', locations: [], opps: '', history: [], stopped: c.stopped };
+    });
+    (d.promises || []).forEach(function (p) {
+      var local = String(p.id).replace(/^task_/, '');
+      if (!C[p.c] || S.promises.some(function (x) { return x.id === p.id || x.id === local || (x.c === p.c && x.text === p.text); })) return;
+      S.promises.push({ id: p.id, c: p.c, text: p.text, due: p.due ? new Date(p.due).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '', owner: p.owner || 'Justin', done: p.done, srv: true });
+      added++;
+    });
+    S.srv.day = { at: Date.now(), contacts: Object.keys(d.contacts || {}).length, tasks: (d.promises || []).length, calls: (d.calls || []).length, safety: d.safety, busy: d.busy, conflicts: (d.conflicts || []).length };
+    save(); render(); rerenderOpen();
+    if (loud) toast('Synced with the server' + (added ? ' · ' + plural(added, 'new task', 'new tasks', 'new tasks') : ''));
+  }).catch(function (e) { if (loud) toast('Server: ' + e.message); });
+}
+function srvCard() {
+  if (!S.srv) return '<div class="card"><div class="ttl">Server</div><p class="sub">Connect to the Apex Bridge server: calls and confirmed summaries go to the CRM (GHL), tasks come from it.</p><button class="btn wide" data-act="srv-on">Connect</button></div>';
+  var d = S.srv.day, s = d && d.safety;
+  return '<div class="card"><div class="ttl">Server connected</div><p class="sub">' +
+    (d ? 'Last sync ' + new Date(d.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · ' + plural(d.tasks, 'task', 'tasks', 'tasks') + ' · ' + plural(d.calls, 'call', 'calls', 'calls') + ' this week' : 'Not synced yet') +
+    (s && s.safeMode ? '<br>Safe mode: only "' + esc(s.testContact) + '" can be called or texted.' : '') + (s && !s.smsEnabled ? '<br>SMS are off until A2P is approved.' : '') +
+    '</p><div class="row"><button class="btn ghost" style="flex:1" data-act="srv-sync">Sync now</button><button class="btn ghost" style="flex:1" data-act="srv-off">Disconnect</button></div></div>';
+}
+function srvSafeBlocks(k) {
+  var s = S.srv && S.srv.day && S.srv.day.safety;
+  return Boolean(s && s.safeMode && k && C[k] && C[k].person !== s.testContact);
+}
+
 function boot() {
   load();
+  var tm = location.hash.match(/^#token=([\w-]+)/); // back from Google sign-in on the server
+  if (tm) { S.srv = { token: tm[1] }; save(); history.replaceState(null, '', location.pathname + location.search); }
   var standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (!standalone && isIOS && !sessionStorage.getItem('skipInstall')) {
@@ -70,6 +129,7 @@ function boot() {
 function start() {
   if (!S.user) return renderLogin();
   render();
+  srvSync();
   if (!openFromHash()) schedulePush(1500);
 }
 
@@ -119,6 +179,7 @@ function enablePush() {
     });
   }).then(function (sub) {
     S.pushSub = sub.toJSON(); save();
+    if (S.srv) srv('/api/push/subscribe', { sub: S.pushSub }).catch(function () {});
     return scheduleDay();
   }).then(function (n) {
     rerenderOpen(); toast('Notifications on · reminders today: ' + n);
@@ -380,7 +441,7 @@ function threadSheet(k) {
 function profileSheet() {
   sheet('<h2>' + esc(S.user.name) + '</h2><div class="sub">' + esc(S.user.email) + '</div>' +
     '<div class="card" style="margin-top:12px"><dl class="kv"><dt>Calendars</dt><dd>Google (work), GHL, personal (busy only)</dd><dt>Number</dt><dd>+1 (312) 555-0100 · SHAKEN/STIR ✓ · A2P ✓</dd><dt>Calls</dt><dd>via Lead Connector (GHL)</dd></dl></div>' +
-    pushCard() +
+    pushCard() + srvCard() +
     '<p class="sub">This is a demo: data is fictional; SMS and summaries are simulated. Changes are stored on this device only.</p><p class="small" style="color:var(--mute)!important">' + VERSION + ' · ' + viewportInfo() + '</p>' +
     '<button class="btn ghost wide" data-act="reset" style="margin-bottom:8px">Reset demo data</button>' +
     '<button class="btn ghost wide" data-act="logout">Sign out</button>');
@@ -397,6 +458,7 @@ function startCall(k, evId, ph) {
   var digits = String(phone || '').replace(/[^\d+]/g, '');
   if (digits.replace(/\D/g, '').length < 7) return toast('Invalid number');
   if (!k) k = findContact(phone);
+  if (srvSafeBlocks(k) && !confirm('Safe mode is on: only the test contact should be called. Call anyway?')) return;
   pending = { k: k, evId: evId || null, ph: phone, t0: Date.now(), left: false };
   sessionStorage.setItem('pendingCall', JSON.stringify(pending));
   (window.__dialHook || function (u) { location.href = u; })('tel:' + digits); // hook for automated tests only
@@ -411,6 +473,9 @@ document.addEventListener('visibilitychange', function () {
   var p = pending; pending = null; sessionStorage.removeItem('pendingCall');
   var sec = Math.max(0, Math.round((Date.now() - (p.tl || p.t0)) / 1000) - 3);
   var cid = logCall(p.k, 'out', sec, { phone: p.ph, personal: true });
+  if (S.srv) srv('/api/calls', { contactId: p.k || null, phone: p.ph, sec: sec, direction: 'outbound' }).then(function (r) {
+    S.calls.forEach(function (y) { if (y.id === cid) y.srvId = r.id; }); save();
+  }).catch(function () {});
   render();
   if (p.k) outcomeSheet(p.k, p.evId, sec < 15, cid, sec); else toast('Call logged · ≈ ' + dur(sec));
 });
@@ -454,6 +519,10 @@ function confirmOutcome() {
   if (note) x.sm.text = note;
   S.calls.forEach(function (y) { if (y.id === x.cid) { y.sum = note || null; if (out === 'No answer') y.noanswer = true; } });
   if (x.evId) S.done[x.evId] = true;
+  var sc = S.calls.filter(function (y) { return y.id === x.cid; })[0];
+  if (S.srv && sc) (sc.srvId ? Promise.resolve({ id: sc.srvId }) : srv('/api/calls', { contactId: x.k, phone: c.phone, sec: sc.dur || 0 }))
+    .then(function (r) { return srv('/api/calls/' + r.id + '/confirm', { summary: out + (note ? '. ' + note : ''), note: note, nextStep: next, due: date }); })
+    .then(function () { toast('Saved to the CRM'); srvSync(); }).catch(function (e) { toast('CRM: ' + e.message); });
   S.promises.forEach(function (p) { if (p.c === x.k && p.owner === 'Justin' && /call|approve/i.test(p.text)) p.done = true; });
   x.sm.tasks.forEach(function (t) { S.promises.unshift({ id: 'n' + (S.seq++), c: x.k, text: t[0], due: date, owner: t[1], done: false }); });
   (S.hist[x.k] = S.hist[x.k] || []).unshift(['today ' + nowHM(), 'Call', out + (x.sm.text ? '. ' + x.sm.text : '') + (next ? ' Next: ' + next + (date ? ', ' + date : '') + '.' : '')]);
@@ -513,6 +582,10 @@ document.addEventListener('click', function (ev) {
   else if (a === 'toggle') { S.promises.forEach(function (p) { if (p.id === d.id) p.done = !p.done; }); save(); render(); }
   else if (a === 'thread') threadSheet(d.c);
   else if (a === 'redraft') { var t = S.sms[d.c]; t.di = (t.di + 1) % t.drafts.length; $('#draft').value = t.drafts[t.di]; }
+  else if (a === 'send' && S.srv && !d.local) {
+    var st = $('#draft').value.trim(); if (!st) return;
+    srv('/api/sms/' + d.c, { message: st }).then(function () { b.dataset.local = '1'; b.click(); }).catch(function (e) { toast(e.message); });
+  }
   else if (a === 'send') {
     var txt = $('#draft').value.trim(); if (!txt) return;
     var th = S.sms[d.c]; th.msgs.push(['out', txt, nowHM()]); th.drafts = [];
@@ -529,6 +602,9 @@ document.addEventListener('click', function (ev) {
   else if (a === 'push-on') enablePush();
   else if (a === 'push-off') disablePush();
   else if (a === 'push-test') testPush();
+  else if (a === 'srv-on') srvConnect();
+  else if (a === 'srv-off') srvDisconnect();
+  else if (a === 'srv-sync') srvSync(true);
   else if (a === 'reset') { var u = S.user; S = fresh(); S.user = u; save(); closeSheet(); render(); toast('Demo data reset'); schedulePush(1500); }
   else if (a === 'logout') { if (S.pushSub) disablePush(); S.user = null; save(); closeSheet(); hidePush(); renderLogin(); }
 });

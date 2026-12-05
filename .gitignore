@@ -1,3 +1,6 @@
 .DS_Store
 push/.dev.vars
 push/.wrangler/
+server/node_modules/
+server/data/
+server/.env

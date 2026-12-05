@@ -1,0 +1,18 @@
+[Unit]
+Description=Apex Bridge API server
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/apex-bridge/server
+EnvironmentFile=/opt/apex-bridge/.env
+ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning src/server.mjs
+Restart=always
+User=apexbridge
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/apex-bridge/data
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
