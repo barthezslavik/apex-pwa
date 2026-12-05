@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
-var VERSION = 'v10';
+var VERSION = 'v11';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 var C = DEMO.contacts;
@@ -37,15 +37,13 @@ var ICON = {
 };
 
 // ---------- iOS viewport workaround ----------
-// On iOS standalone the viewport sometimes shrinks (gap under the tab bar) when nothing on the page
-// can scroll. Keep the content area always scrollable by at least 1px.
-function keepScrollable() {
-  var m = document.querySelector('main'), w = m && m.firstElementChild;
-  if (!w) return;
-  var cs = getComputedStyle(m);
-  w.style.minHeight = (m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) + 1) + 'px';
+// iOS standalone gets the viewport height right only when the document scrolls, so main gets
+// min-height = screen - header + 1px (CSS). The header height is measured here.
+function fitMain() {
+  var h = document.querySelector('.top');
+  if (h) document.documentElement.style.setProperty('--hdr', Math.round(h.getBoundingClientRect().height) + 'px');
 }
-window.addEventListener('resize', keepScrollable);
+window.addEventListener('resize', fitMain);
 function viewportInfo() {
   return 'inner ' + innerWidth + '×' + innerHeight + ' · screen ' + screen.width + '×' + screen.height +
     ' · vv ' + Math.round(window.visualViewport ? visualViewport.height : 0) + ' · client ' + document.documentElement.clientHeight +
@@ -180,7 +178,7 @@ var TABS = [['today', 'Today', ICON.today], ['call', 'Call', ICON.call], ['log',
 
 var lastTab = null;
 function render() {
-  var m0 = document.querySelector('main'), keep = m0 && lastTab === S.tab ? m0.scrollTop : 0;
+  var keep = lastTab === S.tab ? window.scrollY : 0;
   var d = new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
   var missed = S.calls.filter(function (x) { return x.dir === 'missed' && !x.seen; }).length;
   var unread = Object.keys(S.sms).reduce(function (n, k) { return n + (S.sms[k].unread || 0); }, 0);
@@ -190,14 +188,14 @@ function render() {
     '<button class="ava" data-act="profile">' + esc(S.user.name.charAt(0)) + '</button></div>' +
     '<div class="seg"><button data-act="mode" data-v="sales" class="' + (S.mode === 'sales' ? 'on' : '') + '">Sales</button>' +
     '<button data-act="mode" data-v="account" class="' + (S.mode === 'account' ? 'on' : '') + '">Clients</button></div></header>' +
-    '<main><div class="mi">' + ({ today: viewToday, call: viewCall, log: viewLog, deals: viewDeals, sms: viewSms })[S.tab]() + '</div></main>' +
+    '<main>' + ({ today: viewToday, call: viewCall, log: viewLog, deals: viewDeals, sms: viewSms })[S.tab]() + '</main>' +
     '<nav>' + TABS.map(function (t) {
       return '<button data-act="tab" data-v="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[2] + t[1] +
         (t[0] === 'sms' && unread ? '<span class="badge">' + unread + '</span>' : '') + (t[0] === 'log' && missed ? '<span class="badge">' + missed + '</span>' : '') + '</button>';
     }).join('') + '</nav>';
   lastTab = S.tab;
-  keepScrollable();
-  if (keep) document.querySelector('main').scrollTop = keep;
+  fitMain();
+  window.scrollTo(0, keep);
 }
 
 function evs() { return DEMO.events.filter(function (e) { return e.mode === S.mode; }); }

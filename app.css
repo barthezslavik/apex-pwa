@@ -1,7 +1,7 @@
 :root{--bg:#F3F5F7;--ink:#14202B;--mute:#6B7785;--line:#E2E7EC;--acc:#E0702A;--ok:#2F7A48;--blue:#2F6FB5;--violet:#6E56CF;--red:#C2412D;--card:#fff;
   --st:env(safe-area-inset-top);--sb:env(safe-area-inset-bottom)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,"SF Pro Text","Segoe UI",Roboto,Arial,sans-serif;-webkit-text-size-adjust:100%}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,"SF Pro Text","Segoe UI",Roboto,Arial,sans-serif;-webkit-text-size-adjust:100%}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
 textarea{font:inherit}
 [hidden]{display:none!important}
@@ -21,8 +21,7 @@ textarea{font:inherit}
 .small{font-size:12.5px;color:#7d8d9c!important}
 
 /* header */
-#root{position:fixed;inset:0;display:flex;flex-direction:column}
-.top{flex:none;position:relative;z-index:5;background:#14202B;color:#fff;padding:calc(10px + var(--st)) 16px 12px}
+.top{position:sticky;top:0;z-index:5;background:#14202B;color:#fff;padding:calc(10px + var(--st)) 16px 12px}
 .top-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .top small{color:#9fb0bf;font-size:12.5px}
 .top h2{margin:0;font-size:22px;letter-spacing:.01em}
@@ -32,7 +31,8 @@ textarea{font:inherit}
 .seg button.on{background:#fff;color:#14202B}
 .demo{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:700;letter-spacing:.08em;color:#14202B;background:#F5B77F;border-radius:5px;padding:1px 5px;vertical-align:2px}
 
-main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding:14px 14px 24px}
+/* main is always a bit taller than the screen: iOS standalone sizes the viewport correctly only when the page scrolls */
+main{padding:14px 14px calc(90px + var(--sb));min-height:calc(100lvh - var(--hdr,150px) + 80px)}
 .prog{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .prog span{background:#fff;border:1px solid var(--line);border-radius:20px;padding:4px 10px;font-size:13px;color:var(--mute)}
 .prog b{color:var(--ink)}
@@ -80,7 +80,7 @@ h3:first-child{margin-top:4px}
 .badge{background:var(--red);color:#fff;font-size:11px;font-weight:700;border-radius:9px;padding:0 5px;min-width:17px;line-height:17px;text-align:center;position:absolute;top:-2px;left:calc(50% + 6px)}
 
 /* bottom nav */
-nav{flex:none;position:relative;z-index:6;display:flex;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 4px calc(6px + var(--sb))}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 4px calc(6px + var(--sb))}
 nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--mute);position:relative;padding:4px 0}
 nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 nav button.on{color:var(--acc)}
