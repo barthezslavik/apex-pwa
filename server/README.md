@@ -33,6 +33,11 @@ The other endpoints are `POST /api/calls`, `POST /api/calls/:id/confirm`, `POST 
 `GET|POST /api/sms/:contactId`, `GET /api/sms/:contactId/drafts`, `POST /api/sms/:contactId/schedule`,
 `POST /api/push/subscribe`, `POST /api/push/test`, `GET /auth/google` and `POST /webhooks/ghl`.
 
+## Sign-in before Google OAuth is set up
+
+On the server, `sudo /opt/apex-bridge/server/deploy/link.sh justin@apexlocallabs.com 72` prints a one-time link (single use, valid up to 72 h).
+Opening it on the phone signs the app in. In mock mode (no `GHL_TOKEN`) the app can also use a dev sign-in.
+
 ## Needed from the client to go live
 
 1. A GHL Private Integration token, the location ID, Justin's user ID and calendar ID, and the work number.
