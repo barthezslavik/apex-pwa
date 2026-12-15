@@ -2,7 +2,7 @@
 // A calendar that fails to answer is reported in "failed" so the caller can treat the time as busy.
 
 export function makeCalendar(cfg, { fetchImpl = fetch, getAccessToken } = {}) {
-  if (!cfg.auth.googleClientId) return mockCalendar();
+  if (!cfg.auth.googleClientId) return mockCalendar(Boolean(cfg.ghl?.token));
   return {
     mock: false,
     async freeBusy(user, { from, to }) {
@@ -25,10 +25,11 @@ export function makeCalendar(cfg, { fetchImpl = fetch, getAccessToken } = {}) {
   };
 }
 
-function mockCalendar() {
+function mockCalendar(empty) {
   return {
     mock: true,
     async freeBusy() {
+      if (empty) return { busy: [], failed: [] }; // real CRM data: don't invent busy time
       const d = new Date(); d.setHours(12, 0, 0, 0);
       return { busy: [{ start: d.getTime(), end: d.getTime() + 60 * 60e3, calendar: 'personal' }], failed: [] };
     },

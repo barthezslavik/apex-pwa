@@ -27,12 +27,16 @@ export function makeApp({ db, cfg, deps = {} }) {
   };
 
   on('GET', '/health', () => ({ ok: true, mock: { ghl: ghl.mock, ai: ai.mock, calendar: cal.mock }, safeMode: cfg.safeMode, sms: cfg.smsEnabled }), { open: true });
-  on('GET', '/api/health', () => ({ ok: true, mock: { ghl: ghl.mock, ai: ai.mock, calendar: cal.mock }, safeMode: cfg.safeMode, sms: cfg.smsEnabled, devLogin: Boolean(cfg.auth.devLogin && ghl.mock) }), { open: true });
-  on('GET', '/auth/google', ({ url }) => ({ redirect: auth.startUrl(url.searchParams.get('return') || cfg.appUrl) }), { open: true });
+  on('GET', '/api/health', () => ({ ok: true, mock: { ghl: ghl.mock, ai: ai.mock, calendar: cal.mock }, safeMode: cfg.safeMode, sms: cfg.smsEnabled, devLogin: Boolean(cfg.auth.devLogin && ghl.mock), google: Boolean(cfg.auth.googleClientId) }), { open: true });
+  on('GET', '/auth/google', ({ url }) => cfg.auth.googleClientId ? ({ redirect: auth.startUrl(url.searchParams.get('return') || cfg.appUrl) }) : { status: 503, json: { error: 'Google sign-in is not configured yet; ask the admin for a sign-in link' } }, { open: true });
   on('GET', '/auth/google/callback', async ({ url }) => {
     const { token, returnTo } = await auth.callback({ code: url.searchParams.get('code'), state: url.searchParams.get('state') });
     const to = new URL(returnTo && cfg.appOrigins.some(o => returnTo.startsWith(o)) ? returnTo : cfg.appUrl);
     to.hash = 'token=' + token; // the app reads it once and stores it, then clears the hash
+    return { redirect: to.toString() };
+  }, { open: true });
+  on('GET', '/auth/link', ({ url }) => {
+    const to = new URL(cfg.appUrl); to.hash = 'token=' + auth.useLink(url.searchParams.get('code'));
     return { redirect: to.toString() };
   }, { open: true });
   on('POST', '/auth/dev', ({ body }) => ({ token: auth.devLogin(body?.email) }), { open: true });

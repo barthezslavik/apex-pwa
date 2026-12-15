@@ -2,8 +2,8 @@
 import crypto from 'node:crypto';
 import { firstSeen, journal } from './db.mjs';
 
-export function verifySignature(rawBody, signature, publicKey) {
-  if (!publicKey) return true; // not configured (mock / local dev)
+export function verifySignature(rawBody, signature, publicKey, { required = false } = {}) {
+  if (!publicKey) return !required; // mock / local dev only; required once a real CRM is connected
   if (!signature) return false;
   try {
     const v = crypto.createVerify('SHA256');
@@ -34,7 +34,7 @@ export function normalize(p) {
 
 export function makeWebhookHandler({ db, cfg, svc, recordOptOut }) {
   return async function handle(rawBody, headers) {
-    if (!verifySignature(rawBody, headers['x-wh-signature'], cfg.ghl.webhookPublicKey)) return { status: 401, body: { error: 'bad signature' } };
+    if (!verifySignature(rawBody, headers['x-wh-signature'], cfg.ghl.webhookPublicKey, { required: Boolean(cfg.ghl.token) })) return { status: 401, body: { error: 'bad signature' } };
     let p;
     try { p = JSON.parse(rawBody); } catch { return { status: 400, body: { error: 'bad json' } }; }
     const key = p.webhookId || [p.type, p.messageId || p.id || '', p.dateAdded || p.timestamp || ''].join(':');

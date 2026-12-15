@@ -29,7 +29,8 @@ export function makeGhl(cfg, { fetchImpl = fetch } = {}) {
     },
     async calendarEvents({ start, end }) {
       const r = await call('GET', '/calendars/events', { query: { locationId: loc, startTime: start, endTime: end, userId: cfg.userId || undefined, calendarId: cfg.userId ? undefined : cfg.calendarId } });
-      return r.events || [];
+      // GHL returns cancelled and deleted appointments too
+      return (r.events || []).filter(e => !e.deleted && !/cancel/i.test(e.appointmentStatus || ''));
     },
     async searchTasks({ assignedTo, completed } = {}) {
       const r = await call('POST', '/locations/' + loc + '/tasks/search', { body: { assignedTo: assignedTo ? [assignedTo] : undefined, completed } });

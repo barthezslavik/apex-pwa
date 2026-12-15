@@ -5,6 +5,13 @@ import { planReminders, busyWithFailures, callQueue } from './schedule.mjs';
 import { sendPush } from './webpush.mjs';
 
 const hhmm = (t, tz) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz });
+// Midnight of the day containing `now` in time zone `tz` (epoch ms).
+export function tzMidnight(now, tz) {
+  const v = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+    .formatToParts(now).map(p => [p.type, p.value]));
+  const offset = Date.UTC(+v.year, +v.month - 1, +v.day, +v.hour, +v.minute, +v.second) - Math.floor(now / 1000) * 1000;
+  return Date.UTC(+v.year, +v.month - 1, +v.day) - offset;
+}
 const uid = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) {
@@ -34,7 +41,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
 
   // ---------- day plan (same shape as window.DEMO in the app) ----------
   async function day(user, now = Date.now()) {
-    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const start = new Date(tzMidnight(now, cfg.tz));
     const end = start.getTime() + 864e5;
     const [events, tasks, convs, fb] = await Promise.all([
       ghl.calendarEvents({ start: start.getTime(), end }),
@@ -59,9 +66,10 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     const sms = {};
     for (const cv of convs) sms[cv.contactId] = { unread: cv.unreadCount || 0, last: cv.lastMessageBody || '', ts: cv.lastMessageDate || null, conv: cv.id };
     return {
+      source: ghl.mock ? 'mock' : 'ghl',
       user: { name: user.name, email: user.email },
       contacts, events: timeline, calls, sms,
-      promises: tasks.map(t => ({ id: t.id, c: t.contactId, text: t.title, due: t.dueDate, owner: t.assignedTo, done: Boolean(t.completed) })),
+      promises: tasks.map(t => ({ id: t.id, c: t.contactId, text: t.title, due: t.dueDate, owner: t.assignedTo === (user.ghl_user_id || cfg.ghl.userId) ? 'Justin' : (t.assignedTo || 'Justin'), done: Boolean(t.completed) })),
       busy: busy.map(b => ({ from: hhmm(b.start, cfg.tz), to: hhmm(b.end, cfg.tz), what: b.reason || (b.calendar === 'personal' ? 'Personal' : 'Busy') })),
       conflicts: conflicts.map(c => ({ ev: c.id, c: c.c, text: c.k + ' at ' + c.time + ' overlaps a busy block', suggest: hhmm(c.suggest, cfg.tz) })),
       queue: callQueue({ promisedToday: timeline.filter(e => e.type === 'promised').map(e => ({ c: e.c, at: e.at, why: e.k })) }),

@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
-var VERSION = 'v12';
+var VERSION = 'v13';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 var C = DEMO.contacts;
@@ -69,6 +69,7 @@ function srv(path, body) {
 }
 function srvConnect() {
   fetch(PUSH_API + '/api/health').then(function (r) { return r.json(); }).then(function (h) {
+    if (!h.devLogin && !h.google) { toast('Ask the admin for a sign-in link'); return; }
     if (!h.devLogin) { location.href = PUSH_API + '/auth/google?return=' + encodeURIComponent(location.href.split('#')[0]); return; }
     return fetch(PUSH_API + '/auth/dev', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: S.user && S.user.email }) })
       .then(function (r) { return r.json(); }).then(function (j) {
@@ -79,23 +80,47 @@ function srvConnect() {
       });
   }).catch(function (e) { toast('Server: ' + e.message); });
 }
-function srvDisconnect() { if (S.srv) srv('/api/logout', {}).catch(function () {}); S.srv = null; save(); rerenderOpen(); toast('Disconnected from the server'); }
+function srvDisconnect() {
+  var real = S.srv && S.srv.last; if (S.srv) srv('/api/logout', {}).catch(function () {});
+  S.srv = null;
+  if (real) { var u = S.user, push = S.pushSub; S = fresh(); S.user = u; S.pushSub = push; save(); location.reload(); return; } // back to the demo data
+  save(); rerenderOpen(); toast('Disconnected from the server');
+}
+// Real CRM data (source "ghl") replaces the demo timeline and tasks; mock server data is merged into the demo.
+function applyReal(d) {
+  if (!d || d.source !== 'ghl') return;
+  Object.keys(d.contacts || {}).forEach(function (id) {
+    var c = d.contacts[id];
+    C[id] = C[id] || { company: c.company, person: c.person, phone: c.phone, mode: 'sales', points: 0, role: '', last: '', goals: '', problems: '', decides: '', prefers: '', locations: [], opps: '', history: [], stopped: c.stopped };
+  });
+  DEMO.events = (d.events || []).filter(function (e) { return C[e.c]; }).map(function (e) { return { id: e.id, time: e.time, type: e.type, c: e.c, k: e.k, s: e.d || '', mode: 'sales' }; });
+  DEMO.busy = (d.busy || []).map(function (b) { return { from: b.from, to: b.to, label: b.what }; });
+  DEMO.conflicts = (d.conflicts || []).filter(function (x) { return C[x.c]; }).map(function (x) {
+    var e = DEMO.events.filter(function (y) { return y.id === x.ev; })[0];
+    return { time: e ? e.time : x.suggest, c: x.c, text: x.text + ' · suggest ' + x.suggest };
+  });
+  S.promises = (d.promises || []).filter(function (p) { return C[p.c]; }).map(function (p) {
+    return { id: p.id, c: p.c, text: p.text, due: p.due ? new Date(p.due).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '', owner: p.owner || 'Justin', done: p.done, srv: true };
+  });
+  S.mode = 'sales';
+}
 function srvSync(loud) {
   if (!S.srv) return Promise.resolve();
   return srv('/api/day').then(function (d) {
     var added = 0;
+    if (d.source === 'ghl') { S.srv.last = d; applyReal(d); }
     Object.keys(d.contacts || {}).forEach(function (id) {
       if (C[id]) return;
       var c = d.contacts[id];
       C[id] = { company: c.company, person: c.person, phone: c.phone, mode: 'sales', points: 0, role: '', last: '', goals: '', problems: '', decides: '', prefers: '', locations: [], opps: '', history: [], stopped: c.stopped };
     });
-    (d.promises || []).forEach(function (p) {
+    if (d.source !== 'ghl') (d.promises || []).forEach(function (p) {
       var local = String(p.id).replace(/^task_/, '');
       if (!C[p.c] || S.promises.some(function (x) { return x.id === p.id || x.id === local || (x.c === p.c && x.text === p.text); })) return;
       S.promises.push({ id: p.id, c: p.c, text: p.text, due: p.due ? new Date(p.due).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '', owner: p.owner || 'Justin', done: p.done, srv: true });
       added++;
     });
-    S.srv.day = { at: Date.now(), contacts: Object.keys(d.contacts || {}).length, tasks: (d.promises || []).length, calls: (d.calls || []).length, safety: d.safety, busy: d.busy, conflicts: (d.conflicts || []).length };
+    S.srv.day = { at: Date.now(), source: d.source, contacts: Object.keys(d.contacts || {}).length, tasks: (d.promises || []).length, calls: (d.calls || []).length, safety: d.safety, busy: d.busy, conflicts: (d.conflicts || []).length };
     save(); render(); rerenderOpen();
     if (loud) toast('Synced with the server' + (added ? ' · ' + plural(added, 'new task', 'new tasks', 'new tasks') : ''));
   }).catch(function (e) { if (loud) toast('Server: ' + e.message); });
@@ -103,7 +128,7 @@ function srvSync(loud) {
 function srvCard() {
   if (!S.srv) return '<div class="card"><div class="ttl">Server</div><p class="sub">Connect to the Apex Bridge server: calls and confirmed summaries go to the CRM (GHL), tasks come from it.</p><button class="btn wide" data-act="srv-on">Connect</button></div>';
   var d = S.srv.day, s = d && d.safety;
-  return '<div class="card"><div class="ttl">Server connected</div><p class="sub">' +
+  return '<div class="card"><div class="ttl">Server connected' + (d && d.source === 'ghl' ? ' · live CRM data' : ' · demo data') + '</div><p class="sub">' +
     (d ? 'Last sync ' + new Date(d.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · ' + plural(d.tasks, 'task', 'tasks', 'tasks') + ' · ' + plural(d.calls, 'call', 'calls', 'calls') + ' this week' : 'Not synced yet') +
     (s && s.safeMode ? '<br>Safe mode: only "' + esc(s.testContact) + '" can be called or texted.' : '') + (s && !s.smsEnabled ? '<br>SMS are off until A2P is approved.' : '') +
     '</p><div class="row"><button class="btn ghost" style="flex:1" data-act="srv-sync">Sync now</button><button class="btn ghost" style="flex:1" data-act="srv-off">Disconnect</button></div></div>';
@@ -128,6 +153,7 @@ function boot() {
 
 function start() {
   if (!S.user) return renderLogin();
+  if (S.srv && S.srv.last) applyReal(S.srv.last);
   render();
   srvSync();
   if (!openFromHash()) schedulePush(1500);
@@ -283,7 +309,7 @@ function viewToday() {
 function evHtml(e) {
   var c = C[e.c];
   return '<div class="slot"><div class="tm">' + e.time + '</div><button class="ev t-' + e.type + (S.done[e.id] ? ' done' : '') + '" data-act="event" data-id="' + e.id + '">' +
-    '<div class="k">' + (S.done[e.id] ? 'Done · ' : '') + esc(e.k) + '</div><div class="n">' + esc(c.company) + ' · ' + plural(c.points, 'location', 'locations', 'locations') + '</div><div class="s">' + esc(e.s) + '</div></button></div>';
+    '<div class="k">' + (S.done[e.id] ? 'Done · ' : '') + esc(e.k) + '</div><div class="n">' + esc(c.company) + (c.points ? ' · ' + plural(c.points, 'location', 'locations', 'locations') : '') + '</div><div class="s">' + esc(e.s) + '</div></button></div>';
 }
 
 function viewCall() {

@@ -121,6 +121,21 @@ test('free-text due dates are kept in the task body, not sent as dueDate', async
   assert.match(task.body, /in 2 hours/);
 });
 
+test('one-time sign-in link works once, company accounts only', async () => {
+  const t = setup();
+  assert.throws(() => t.app.auth.loginLink('x@gmail.com'), /only/);
+  const code = new URL(t.app.auth.loginLink('justin@apexlocallabs.com')).searchParams.get('code');
+  const r = await t.req('GET', '/auth/link?code=' + code, undefined, { authorization: '' });
+  assert.equal(r.status, 302);
+  assert.match(r.headers.Location, /#token=/);
+  assert.equal((await t.req('GET', '/auth/link?code=' + code, undefined, { authorization: '' })).status, 403);
+});
+
+test('with a real CRM, unsigned webhooks are rejected', async () => {
+  const t = setup({ ghl: { token: 'real', webhookPublicKey: '' } });
+  assert.equal((await t.req('POST', '/webhooks/ghl', { type: 'InboundMessage', messageType: 'SMS', contactId: 'test', body: 'STOP' })).status, 401);
+});
+
 test('dev login is impossible once a real CRM token is configured', () => {
   const t = setup({ ghl: { token: 'real', webhookPublicKey: '' } });
   assert.throws(() => t.app.auth.devLogin('x@apexlocallabs.com'), /disabled/);

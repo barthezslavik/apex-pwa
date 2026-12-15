@@ -15,6 +15,12 @@ test('real GHL client sends auth + version headers and parses responses', async 
   assert.equal(JSON.parse(calls[1].init.body).title, 'Send contract');
 });
 
+test('cancelled and deleted appointments are skipped', async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ events: [{ id: 'a', appointmentStatus: 'confirmed' }, { id: 'b', appointmentStatus: 'cancelled' }, { id: 'c', deleted: true }] }), { status: 200 });
+  const g = makeGhl({ token: 'tok', locationId: 'loc', baseUrl: 'https://ghl.test', userId: 'u' }, { fetchImpl });
+  assert.deepEqual((await g.calendarEvents({ start: 0, end: 1 })).map(e => e.id), ['a']);
+});
+
 test('GHL errors carry the status; missing transcript returns null', async () => {
   const fetchImpl = async () => new Response('nope', { status: 404 });
   const g = makeGhl({ token: 'tok', locationId: 'loc', baseUrl: 'https://ghl.test' }, { fetchImpl });

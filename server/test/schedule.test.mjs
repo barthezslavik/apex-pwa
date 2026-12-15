@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { mergeBusy, nextFree, planReminders, busyWithFailures, callQueue } from '../src/schedule.mjs';
 
 const H = 3600e3, M = 60e3;
+import { tzMidnight } from '../src/service.mjs';
+test('tzMidnight: day starts at local midnight in the business time zone', () => {
+  const t = Date.parse('2026-12-16T03:30:00Z'); // 21:30 on Dec 15 in Chicago
+  assert.equal(new Date(tzMidnight(t, 'America/Chicago')).toISOString(), '2026-12-15T06:00:00.000Z');
+  assert.equal(new Date(tzMidnight(t, 'UTC')).toISOString(), '2026-12-16T00:00:00.000Z');
+});
+
 test('mergeBusy merges overlaps', () => {
   assert.deepEqual(mergeBusy([{ start: 3, end: 5 }, { start: 1, end: 4 }, { start: 7, end: 8 }]), [{ start: 1, end: 5 }, { start: 7, end: 8 }]);
 });

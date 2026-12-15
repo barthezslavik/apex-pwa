@@ -101,6 +101,23 @@ export function makeAuth(db, cfg, { fetchImpl = fetch } = {}) {
       return r.changes;
     },
 
+    // One-time sign-in link, created on the server by an admin (src/cli.mjs). Single use, 30 min by default, at most 72 h.
+    loginLink(email, ttlMs = 30 * 60e3) {
+      email = String(email || '').toLowerCase();
+      if (!email.endsWith('@' + a.domain)) throw new Error('only @' + a.domain + ' accounts');
+      const code = b64u(crypto.randomBytes(24));
+      db.prepare('INSERT INTO oauth_states (state, verifier, return_to, created_at) VALUES (?, ?, ?, ?)').run('link:' + sha(code), String(Date.now() + Math.min(ttlMs, 72 * 3600e3)), email, Date.now());
+      return cfg.publicUrl + '/auth/link?code=' + code;
+    },
+    useLink(code) {
+      const st = db.prepare('DELETE FROM oauth_states WHERE state = ? RETURNING *').get('link:' + sha(String(code || '')));
+      if (!st || Date.now() > Number(st.verifier)) throw Object.assign(new Error('This sign-in link is invalid or expired'), { status: 403 });
+      const userId = upsertUser(st.return_to, null, null);
+      if (!userId) throw Object.assign(new Error('Access revoked'), { status: 403 });
+      journal(db, 'auth.login', { userId, email: st.return_to, via: 'link' });
+      return issueSession(userId);
+    },
+
     logout(req) {
       const h = req.headers.authorization || '';
       if (h.startsWith('Bearer ')) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(h.slice(7)));
