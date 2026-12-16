@@ -95,6 +95,26 @@ test('call -> transcript -> summary -> confirm creates note and task in the CRM'
   assert.equal((await t.req('POST', '/api/calls/' + call.id + '/confirm', {})).json.already, true);
 });
 
+test('a call whose transcript never arrives is shown as "no recording"', async () => {
+  const t = setup();
+  await t.req('POST', '/webhooks/ghl', { type: 'InboundMessage', messageType: 'CALL', messageId: 'norec', contactId: 'test', callDuration: 60, callStatus: 'completed' });
+  let now = Date.now();
+  for (let i = 0; i < 10; i++) { now += 600 * 60e3; await t.app.tick(now); }
+  const call = (await t.req('GET', '/api/day')).json.calls.find(c => c.id === 'call_norec');
+  assert.equal(call.noRecording, true);
+});
+
+test('day: queue has new leads and contacts carry role, last note and CRM link', async () => {
+  const t = setup();
+  const d = (await t.req('GET', '/api/day')).json;
+  const lead = d.queue.find(q => q.group === 2);
+  assert.equal(d.contacts[lead.c].person, 'Rita Gomez');
+  assert.equal(d.contacts[lead.c].role, 'Owner');
+  const known = Object.values(d.contacts).find(c => c.person === 'Mike Ross');
+  assert.ok(known.last);
+  assert.match(known.url, /contacts\/detail\//);
+});
+
 test('summary retries while the transcript is not ready', async () => {
   const t = setup();
   await t.req('POST', '/webhooks/ghl', { type: 'InboundMessage', messageType: 'CALL', messageId: 'nope', contactId: 'test', callDuration: 60, callStatus: 'completed' });

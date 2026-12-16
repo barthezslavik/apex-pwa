@@ -4,9 +4,22 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-export function makeGhl(cfg, { fetchImpl = fetch } = {}) {
+// Small TTL cache so a day sync doesn't refetch every note and thread each time.
+function ttlCache(ms) {
+  const m = new Map();
+  return async (key, fn) => {
+    const hit = m.get(key);
+    if (hit && Date.now() - hit.t < ms) return hit.v;
+    const v = await fn();
+    m.set(key, { t: Date.now(), v });
+    return v;
+  };
+}
+
+export function makeGhl(cfg, { fetchImpl = fetch, cacheMs = 5 * 60e3 } = {}) {
   if (!cfg.token) return makeMockGhl();
   const loc = cfg.locationId;
+  const cache = ttlCache(cacheMs);
 
   async function call(method, path, { query, body, version = '2021-07-28' } = {}) {
     const url = new URL(cfg.baseUrl + path);
@@ -23,7 +36,16 @@ export function makeGhl(cfg, { fetchImpl = fetch } = {}) {
 
   return {
     mock: false,
-    async getContact(id) { return (await call('GET', '/contacts/' + id)).contact; },
+    locationId: loc,
+    contactUrl(id) { return 'https://app.leadconnectorhq.com/v2/location/' + loc + '/contacts/detail/' + id; },
+    async getContact(id) { return cache('c:' + id, async () => (await call('GET', '/contacts/' + id)).contact); },
+    async notes(contactId) { return cache('n:' + contactId, async () => (await call('GET', '/contacts/' + contactId + '/notes')).notes || []); },
+    async customFields() { return cache('cf', async () => (await call('GET', '/locations/' + loc + '/customFields')).customFields || []); },
+    async recentContacts(days = 7) {
+      const r = await call('POST', '/contacts/search', { body: { locationId: loc, pageLimit: 50, sort: [{ field: 'dateAdded', direction: 'desc' }] } });
+      return (r.contacts || []).filter(c => Date.parse(c.dateAdded) > Date.now() - days * 864e5);
+    },
+    async cachedMessages(conversationId) { return cache('m:' + conversationId, () => this.messages(conversationId, 50)); },
     async searchContacts(query, limit = 20) {
       return (await call('POST', '/contacts/search', { body: { locationId: loc, query, pageLimit: limit } })).contacts || [];
     },
@@ -82,8 +104,9 @@ export function makeMockGhl() {
   const at = hm => { const [h, m] = hm.split(':').map(Number); return new Date(today.getTime() + (h * 60 + m) * 60e3); };
   const contacts = Object.entries(demo.contacts).map(([id, c]) => {
     const [firstName, ...rest] = c.person.split(' ');
-    return { id, firstName, lastName: rest.join(' '), name: c.person, companyName: c.company, phone: c.phone, tags: [c.mode], demo: c };
+    return { id, firstName, lastName: rest.join(' '), name: c.person, companyName: c.company, phone: c.phone, tags: [c.mode], customFields: [{ id: 'cf_role', value: [c.role] }], demo: c };
   });
+  contacts.push({ id: 'newlead', firstName: 'Rita', lastName: 'Gomez', name: 'Rita Gomez', companyName: 'Gomez Bakery', phone: '+1 (312) 555-0177', tags: ['sales'], source: 'apexlocalaudit.com', dateAdded: new Date().toISOString(), customFields: [{ id: 'cf_role', value: ['Owner'] }], demo: null });
   contacts.push({ id: 'test', firstName: 'Test', lastName: 'Test', name: 'Test Test', companyName: 'Test Company', phone: '+1 (312) 555-0100', tags: ['test'], demo: null });
 
   const state = {
@@ -92,7 +115,7 @@ export function makeMockGhl() {
     tasks: demo.promises.map(p => ({ id: 'task_' + p.id, contactId: p.c, title: p.text, dueDate: p.due, assignedTo: p.owner, completed: p.done })),
     notes: [],
     sent: [],
-    conversations: Object.entries(demo.sms).map(([c, t]) => ({ id: 'conv_' + c, contactId: c, unreadCount: t.unread, messages: t.msgs.map((m, i) => ({ id: 'msg_' + c + '_' + i, direction: m[0] === 'in' ? 'inbound' : 'outbound', body: m[1], dateAdded: m[2], messageType: 'TYPE_SMS' })) })),
+    conversations: Object.entries(demo.sms).map(([c, t]) => ({ id: 'conv_' + c, contactId: c, unreadCount: t.unread, messageTypes: [2], lastMessageType: 'TYPE_SMS', lastMessageDate: Date.now(), messages: t.msgs.map((m, i) => ({ id: 'msg_' + c + '_' + i, direction: m[0] === 'in' ? 'inbound' : 'outbound', body: m[1], dateAdded: m[2], messageType: 'TYPE_SMS' })) })),
     transcripts: {
       call_test: 'Justin: Hi, this is Justin from Apex.\nClient: Hi Justin. I looked at the report.\nJustin: Great. I will send you the contract on Friday.\nClient: OK, and I\'ll check with my partner by Thursday.',
     },
@@ -100,8 +123,16 @@ export function makeMockGhl() {
   const byId = id => state.contacts.find(c => c.id === id);
   let seq = 1;
   return {
-    mock: true, state,
+    mock: true, state, locationId: 'mock',
+    contactUrl(id) { return 'https://app.leadconnectorhq.com/v2/location/mock/contacts/detail/' + id; },
     async getContact(id) { return byId(id) || null; },
+    async notes(contactId) {
+      const c = byId(contactId);
+      return [...state.notes.filter(n => n.contactId === contactId).reverse(), ...((c && c.demo && c.demo.history) || []).map((h, i) => ({ id: 'hn' + i, body: h[1] + ': ' + h[2], dateAdded: new Date(Date.now() - (i + 1) * 864e5).toISOString() }))];
+    },
+    async customFields() { return [{ id: 'cf_role', fieldKey: 'contact.your_role', name: 'Your role' }]; },
+    async recentContacts() { return state.contacts.filter(c => c.id === 'newlead'); },
+    async cachedMessages(conversationId) { return this.messages(conversationId); },
     async searchContacts(q) { q = String(q || '').toLowerCase(); return state.contacts.filter(c => (c.name + ' ' + c.companyName + ' ' + c.phone).toLowerCase().includes(q)); },
     async calendarEvents() { return state.events; },
     async searchTasks() { return state.tasks; },

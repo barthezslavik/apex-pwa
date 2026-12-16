@@ -1,7 +1,8 @@
 // Business logic shared by the HTTP API, the webhook handler and the job worker.
 import { journal, firstSeen, enqueue } from './db.mjs';
 import { assertCanText, isOptOutMessage, recordOptOut, isOptedOut } from './guard.mjs';
-import { planReminders, busyWithFailures, callQueue } from './schedule.mjs';
+import { planReminders, busyWithFailures } from './schedule.mjs';
+import { MT, toMs, noteSummary, newestNote, contactRole, roleFromNotes, wasContacted, callsFromMessages, buildQueue, signalOf } from './crm.mjs';
 import { sendPush } from './webpush.mjs';
 
 const hhmm = (t, tz) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz });
@@ -15,12 +16,7 @@ export function tzMidnight(now, tz) {
 const uid = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) {
-  const contactCache = new Map();
-  async function contact(id) {
-    if (!id) return null;
-    if (!contactCache.has(id)) contactCache.set(id, await ghl.getContact(id));
-    return contactCache.get(id);
-  }
+  async function contact(id) { return id ? ghl.getContact(id) : null; }
   const contactName = c => c ? (c.name || [c.firstName, c.lastName].filter(Boolean).join(' ') || c.companyName || c.phone) : 'Unknown';
 
   // ---------- push ----------
@@ -43,38 +39,83 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
   async function day(user, now = Date.now()) {
     const start = new Date(tzMidnight(now, cfg.tz));
     const end = start.getTime() + 864e5;
-    const [events, tasks, convs, fb] = await Promise.all([
+    const [events, tasks, convs, fb, defs, recent] = await Promise.all([
       ghl.calendarEvents({ start: start.getTime(), end }),
       ghl.searchTasks({ assignedTo: user.ghl_user_id || cfg.ghl.userId, completed: false }),
       ghl.recentConversations(30),
       cal.freeBusy(user, { from: start.getTime(), to: end }).catch(() => ({ busy: [], failed: ['all'] })),
+      ghl.customFields().catch(() => []),
+      ghl.recentContacts(7).catch(() => []),
     ]);
     const busy = busyWithFailures({ ...fb, from: start.getTime(), to: end });
-    const contactIds = new Set([...events.map(e => e.contactId), ...tasks.map(t => t.contactId), ...convs.map(c => c.contactId)].filter(Boolean));
+    const convByContact = new Map(convs.map(c => [c.contactId, c]));
+
+    // threads we need: calls/SMS for the log and inbox, recent leads to see if anyone reached out yet
+    const needMsgs = new Set([...convs.filter(c => (c.messageTypes || []).some(t => t === MT.CALL || t === MT.SMS)).map(c => c.id),
+      ...recent.map(c => convByContact.get(c.id)?.id).filter(Boolean)]);
+    const msgs = new Map();
+    await Promise.all([...needMsgs].map(async id => msgs.set(id, await ghl.cachedMessages(id).catch(() => []))));
+
+    const todayIds = new Set(events.map(e => e.contactId));
+    const isTest = tags => (tags || []).includes('test');
+    const leadNotes = new Map();
+    await Promise.all(recent.map(async c => leadNotes.set(c.id, await ghl.notes(c.id).catch(() => []))));
+    const leads = recent
+      .filter(c => !isTest(c.tags) && !todayIds.has(c.id))
+      .filter(c => { const cv = convByContact.get(c.id); return !wasContacted(cv ? msgs.get(cv.id) : [], leadNotes.get(c.id)); })
+      .map(c => ({ c: c.id, id: 'lead_' + c.id, why: 'New lead · ' + (c.source || 'unknown source') + ' · ' + new Date(c.dateAdded).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: cfg.tz }) }));
+    const signals = convs.filter(cv => !isTest(cv.tags) && !todayIds.has(cv.contactId))
+      .map(cv => ({ c: cv.contactId, id: 'sig_' + cv.id, why: signalOf(cv, now) })).filter(s => s.why);
+    const queue = buildQueue({ tasks, end, leads, signals });
+
+    const contactIds = new Set([...events.map(e => e.contactId), ...tasks.map(t => t.contactId), ...convs.map(c => c.contactId), ...queue.map(q => q.c)].filter(Boolean));
     const contacts = {};
-    for (const id of contactIds) {
+    await Promise.all([...contactIds].map(async id => {
       const c = await contact(id).catch(() => null);
-      if (c) contacts[id] = { company: c.companyName || contactName(c), person: contactName(c), phone: c.phone || '', stopped: isOptedOut(db, id), tags: c.tags || [] };
-    }
+      if (!c) return;
+      const notes = await ghl.notes(id).catch(() => []);
+      const last = noteSummary(newestNote(notes));
+      contacts[id] = {
+        company: c.companyName || contactName(c), person: contactName(c), phone: c.phone || '', role: contactRole(c, defs) || roleFromNotes(notes),
+        stopped: isOptedOut(db, id) || Boolean(c.dnd), tags: c.tags || [], url: ghl.contactUrl(id),
+        last: last ? last.text : '', lastAt: last ? last.date : null,
+        history: notes.slice(0, 5).map(n => { const s = noteSummary(n, 400); return [s.date ? new Date(s.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: cfg.tz }) : '', 'Note', s.text]; }),
+      };
+    }));
+
     const timeline = [
       ...events.map(e => ({ id: e.id, time: hhmm(Date.parse(e.startTime), cfg.tz), at: Date.parse(e.startTime), type: 'meet', c: e.contactId, k: e.title, d: e.address || '' })),
-      ...tasks.filter(t => t.dueDate && Date.parse(t.dueDate) < end).map(t => ({ id: t.id, time: hhmm(Date.parse(t.dueDate), cfg.tz), at: Date.parse(t.dueDate), type: 'promised', c: t.contactId, k: t.title, d: t.body || '' })),
+      ...tasks.filter(t => t.dueDate && Date.parse(t.dueDate) >= start.getTime() && Date.parse(t.dueDate) < end).map(t => ({ id: t.id, time: hhmm(Date.parse(t.dueDate), cfg.tz), at: Date.parse(t.dueDate), type: 'promised', c: t.contactId, k: t.title, d: t.body || '' })),
     ].sort((a, b) => a.at - b.at);
-    const { conflicts } = planReminders(timeline.map(e => ({ ...e, promisedToClient: e.type === 'meet' || e.type === 'promised' })), busy, { now });
-    const calls = db.prepare('SELECT * FROM calls WHERE ts > ? ORDER BY ts DESC LIMIT 100').all(now - 7 * 864e5)
-      .map(r => ({ id: r.id, c: r.contact_id, phone: r.phone, dir: r.direction, ts: r.ts, sec: r.duration, status: r.status, summary: r.summary, next: r.next_step, due: r.next_due, needsConfirm: Boolean(r.processed_at && !r.confirmed_at), source: r.source }));
+    const { conflicts } = planReminders(timeline.map(e => ({ ...e, promisedToClient: true })), busy, { now });
+
+    // call log: calls from GHL threads plus our own records (app-placed calls, webhook calls)
+    const ghlCalls = convs.flatMap(cv => callsFromMessages(msgs.get(cv.id), cv.contactId)).filter(x => x.ts > now - 7 * 864e5);
+    const ours = db.prepare('SELECT * FROM calls WHERE ts > ? ORDER BY ts DESC LIMIT 100').all(now - 7 * 864e5).map(r => ({
+      id: r.id, c: r.contact_id, phone: r.phone, dir: r.status && /no-answer|missed/.test(r.status) && r.direction === 'inbound' ? 'missed' : r.direction === 'inbound' ? 'in' : 'out',
+      ts: r.ts, dur: r.duration, status: r.status, rec: Boolean(r.has_recording) && r.status !== 'no_recording', noRecording: r.status === 'no_recording',
+      summary: r.summary, next: r.next_step, due: r.next_due, needsConfirm: Boolean(r.processed_at && !r.confirmed_at && r.summary), source: r.source,
+    }));
+    const ghlIds = new Set(ours.map(o => 'ghl_' + String(o.id).replace(/^call_/, '')));
+    const calls = [...ours, ...ghlCalls.filter(x => !ghlIds.has(x.id))].sort((a, b) => b.ts - a.ts);
+
     const sms = {};
-    for (const cv of convs) sms[cv.contactId] = { unread: cv.unreadCount || 0, last: cv.lastMessageBody || '', ts: cv.lastMessageDate || null, conv: cv.id };
+    for (const cv of convs) {
+      if (!(cv.messageTypes || []).includes(MT.SMS) && !(cv.unreadCount > 0)) continue;
+      const list = (msgs.get(cv.id) || []).filter(m => /SMS/.test(String(m.messageType || '')));
+      const lastMsg = list[list.length - 1] || null;
+      sms[cv.contactId] = { unread: cv.unreadCount || 0, conv: cv.id, last: lastMsg ? lastMsg.body : '', lastDir: lastMsg ? lastMsg.direction : '', ts: toMs(cv.lastMessageDate) || null };
+    }
     return {
       source: ghl.mock ? 'mock' : 'ghl',
       user: { name: user.name, email: user.email },
-      contacts, events: timeline, calls, sms,
+      contacts, events: timeline, calls, sms, queue,
       promises: tasks.map(t => ({ id: t.id, c: t.contactId, text: t.title, due: t.dueDate, owner: t.assignedTo === (user.ghl_user_id || cfg.ghl.userId) ? 'Justin' : (t.assignedTo || 'Justin'), done: Boolean(t.completed) })),
       busy: busy.map(b => ({ from: hhmm(b.start, cfg.tz), to: hhmm(b.end, cfg.tz), what: b.reason || (b.calendar === 'personal' ? 'Personal' : 'Busy') })),
       conflicts: conflicts.map(c => ({ ev: c.id, c: c.c, text: c.k + ' at ' + c.time + ' overlaps a busy block', suggest: hhmm(c.suggest, cfg.tz) })),
-      queue: callQueue({ promisedToday: timeline.filter(e => e.type === 'promised').map(e => ({ c: e.c, at: e.at, why: e.k })) }),
       calendarFailed: fb.failed || [],
       safety: { safeMode: cfg.safeMode, testContact: cfg.testContactName, smsEnabled: cfg.smsEnabled },
+      tz: cfg.tz,
     };
   }
 
