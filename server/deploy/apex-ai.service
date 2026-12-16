@@ -1,0 +1,16 @@
+[Unit]
+Description=Apex Bridge AI runner (codex exec, local only)
+After=network-online.target
+
+[Service]
+# Runs as the user logged in to Codex; the API server talks to it on 127.0.0.1:8792 with a token.
+User=slavik
+Environment=HOME=/home/slavik
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/apex-ai.env
+ExecStart=/usr/bin/env node /opt/apex-bridge/server/src/ai-runner.mjs
+Restart=always
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

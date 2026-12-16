@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
-var VERSION = 'v14';
+var VERSION = 'v15';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 // Backend API: local server when the app itself runs on localhost (npm run dev in server/)
@@ -487,11 +487,16 @@ function threadSheet(k, loaded) {
   var c = C[k];
   if (C[k].live && S.srv && !loaded) {
     sheet('<h2>' + esc(c.company) + '</h2><div class="sub">Loading messages…</div>');
-    Promise.all([srv('/api/sms/' + k), srv('/api/sms/' + k + '/drafts').catch(function () { return { drafts: [] }; })]).then(function (r) {
+    srv('/api/sms/' + k).then(function (r) {
       var t = S.sms[k] = S.sms[k] || { live: true, unread: 0, msgs: [], drafts: [], di: 0 };
-      t.msgs = r[0].messages.map(function (m) { return [m.direction === 'outbound' ? 'out' : 'in', m.body, m.ts ? dayLabel(Date.parse(m.ts)) + ' ' + hm(Date.parse(m.ts)) : '']; });
-      t.drafts = r[1].drafts || [];
+      t.msgs = r.messages.map(function (m) { return [m.direction === 'outbound' ? 'out' : 'in', m.body, m.ts ? dayLabel(Date.parse(m.ts)) + ' ' + hm(Date.parse(m.ts)) : '']; });
+      t.drafts = t.drafts && t.drafts.length ? t.drafts : ['✦ Writing a draft…'];
       threadSheet(k, true);
+      // the AI draft takes a few seconds: show the thread first, fill the draft when it is ready
+      srv('/api/sms/' + k + '/drafts').then(function (dr) {
+        t.drafts = dr.drafts && dr.drafts.length ? dr.drafts : ['']; t.di = 0; save();
+        var box = $('#draft'); if (box && /Writing a draft/.test(box.value)) { box.value = t.drafts[0]; var rb = document.querySelector('[data-act=redraft]'); if (rb) rb.disabled = t.drafts.length < 2; }
+      }).catch(function () { var box = $('#draft'); if (box && /Writing a draft/.test(box.value)) box.value = ''; });
     }).catch(function (e) { toast('SMS: ' + e.message); closeSheet(); });
     return;
   }

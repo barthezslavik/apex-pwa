@@ -33,6 +33,24 @@ test('refusal is surfaced as an error, not parsed', async () => {
   await assert.rejects(makeAi({ model: 'm', client }).summarizeCall({ transcript }), /declined/);
 });
 
+test('codex provider: sends system, prompt and schema to the runner; invented promise filtered', async () => {
+  let req;
+  const fetchImpl = async (url, init) => { req = { url, init }; return new Response(JSON.stringify({ result: { summary: 's', outcome: 'agreed', next_step: 'Send contract', next_due: 'Friday',
+    promises: [{ text: 'Send contract', owner: 'sales', due: 'Friday', evidence: 'send you the contract on Friday' }, { text: 'Discount', owner: 'sales', due: '', evidence: 'ten percent off' }] } }), { status: 200 }); };
+  const ai = makeAi({ provider: 'codex', runnerUrl: 'http://127.0.0.1:8792', runnerToken: 'tok', fetchImpl });
+  assert.equal(ai.provider, 'codex');
+  const s = await ai.summarizeCall({ transcript });
+  assert.equal(req.url, 'http://127.0.0.1:8792/run');
+  assert.equal(req.init.headers.Authorization, 'Bearer tok');
+  assert.equal(JSON.parse(req.init.body).schema.required.includes('promises'), true);
+  assert.deepEqual(s.promises.map(p => p.text), ['Send contract']);
+});
+
+test('codex runner errors surface', async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ error: 'codex exited 1' }), { status: 502 });
+  await assert.rejects(makeAi({ runnerUrl: 'http://x', runnerToken: 't', fetchImpl }).summarizeCall({ transcript }), /codex exited/);
+});
+
 test('mock mode works without credentials', async () => {
   const ai = makeAi({});
   const s = await ai.summarizeCall({ transcript });

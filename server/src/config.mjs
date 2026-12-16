@@ -40,7 +40,10 @@ export const config = {
   },
 
   ai: {
-    model: env.AI_MODEL || 'claude-opus-5-5',
+    provider: env.AI_PROVIDER || 'codex',            // codex (local runner) | anthropic
+    runnerUrl: env.AI_RUNNER_URL || '',              // e.g. http://127.0.0.1:8792
+    runnerToken: env.AI_RUNNER_TOKEN || '',
+    model: env.AI_MODEL || 'claude-opus-5-5',        // anthropic provider only
     enabled: Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.AI_ENABLED === '1'),
   },
 
@@ -56,5 +59,5 @@ export const config = {
 export const mock = {
   ghl: !config.ghl.token,
   google: !config.auth.googleClientId,
-  ai: !config.ai.enabled,
+  ai: !(config.ai.runnerUrl || (config.ai.provider === 'anthropic' && config.ai.enabled)),
 };

@@ -1,5 +1,6 @@
 // AI agent: call summaries and SMS reply drafts (spec stage 2 items 5-6).
-// Uses the official Anthropic SDK. Without credentials a deterministic mock is used.
+// Provider "codex" (default): the local Codex runner (src/ai-runner.mjs) does the work.
+// Provider "anthropic": the official Anthropic SDK. Without either, a deterministic mock is used.
 import Anthropic from '@anthropic-ai/sdk';
 
 const SUMMARY_SCHEMA = {
@@ -43,11 +44,21 @@ const DRAFT_SYSTEM = `You draft SMS replies for Justin, a salesperson at Apex Lo
 Each draft: under 300 characters, friendly and specific to the conversation, signed "— Justin, Apex".
 Do not promise prices, discounts or deadlines that are not already in the history. Return two alternatives.`;
 
-export function makeAi({ model, enabled, client } = {}) {
-  const real = enabled || client;
-  const anthropic = real ? (client || new Anthropic()) : null;
+export function makeAi({ provider = 'codex', model, enabled, client, runnerUrl, runnerToken, fetchImpl = fetch } = {}) {
+  const useRunner = provider === 'codex' && Boolean(runnerUrl);
+  const real = useRunner || (provider === 'anthropic' && enabled) || client;
+  const anthropic = !useRunner && real ? (client || new Anthropic()) : null;
 
   async function structured(system, user, schema) {
+    if (useRunner) {
+      const res = await fetchImpl(runnerUrl.replace(/\/$/, '') + '/run', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + runnerToken },
+        body: JSON.stringify({ system, prompt: user, schema }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error('AI runner: ' + (j.error || res.status));
+      return j.result;
+    }
     const res = await anthropic.beta.messages.create({
       model,
       max_tokens: 16000,
@@ -64,7 +75,7 @@ export function makeAi({ model, enabled, client } = {}) {
   }
 
   return {
-    mock: !real,
+    mock: !real, provider: useRunner ? 'codex' : anthropic ? 'anthropic' : 'mock',
 
     async summarizeCall({ transcript, contact, history = [] }) {
       if (!transcript || !transcript.trim()) return null;

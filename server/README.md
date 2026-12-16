@@ -1,7 +1,7 @@
 # Apex Bridge server
 
 Backend for the Apex Bridge app. It covers spec stage 2 (the working app) and the safety rules from section 8.
-It runs on Node >= 22.13 (built-in `node:sqlite`) and has one dependency, `@anthropic-ai/sdk`.
+It runs on Node >= 22.13 (built-in `node:sqlite`). AI goes through Codex: `src/ai-runner.mjs` (systemd `apex-ai`, 127.0.0.1:8792) runs `codex exec` with a JSON schema as the user logged in to Codex. The Anthropic SDK remains an optional provider.
 
 Each integration falls back to a mock when its credentials are missing. Without any credentials the server runs end to end on the app's demo data.
 
@@ -43,7 +43,6 @@ Opening it on the phone signs the app in. In mock mode (no `GHL_TOKEN`) the app 
 1. A GHL Private Integration token, the location ID, Justin's user ID and calendar ID, and the work number.
 2. The webhook URL `${PUBLIC_URL}/webhooks/ghl` registered in GHL (InboundMessage, OutboundMessage, Appointment*, Task*, ContactDndUpdate).
 3. A Google Workspace OAuth client with the redirect `${PUBLIC_URL}/auth/google/callback`, and personal calendars shared as free/busy.
-4. An Anthropic API key.
-5. A2P approval (then `SMS_ENABLED=1`). After testing on "Test Test", `SAFE_MODE=0`.
+4. A2P approval (then `SMS_ENABLED=1`). After testing on "Test Test", `SAFE_MODE=0`.
 
 On day one, check the GHL endpoint shapes against the live account, especially transcription and conversations search.
