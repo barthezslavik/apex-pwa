@@ -49,6 +49,18 @@ export function makeGhl(cfg, { fetchImpl = fetch, cacheMs = 5 * 60e3 } = {}) {
     async searchContacts(query, limit = 20) {
       return (await call('POST', '/contacts/search', { body: { locationId: loc, query, pageLimit: limit } })).contacts || [];
     },
+    // The user's booking calendar: GHL computes its free slots from every calendar connected in GHL (work, personal...).
+    async freeSlots({ start, end, tz }) {
+      let calId = cfg.calendarId;
+      if (!calId) {
+        const r = await call('GET', '/calendars/', { query: { locationId: loc }, version: '2021-04-15' });
+        const mine = (r.calendars || []).filter(c => c.isActive !== false && (!cfg.userId || (c.teamMembers || []).some(t => t.userId === cfg.userId)));
+        calId = mine[0]?.id;
+      }
+      if (!calId) return null;
+      const r = await call('GET', '/calendars/' + calId + '/free-slots', { query: { startDate: start, endDate: end, timezone: tz, userId: cfg.userId || undefined }, version: '2021-04-15' });
+      return Object.entries(r).filter(([k]) => /^\d{4}-\d{2}-\d{2}$/.test(k)).flatMap(([, v]) => (v.slots || []).map(s => Date.parse(s))).filter(n => !isNaN(n)).sort((a, b) => a - b);
+    },
     async calendarEvents({ start, end }) {
       const r = await call('GET', '/calendars/events', { query: { locationId: loc, startTime: start, endTime: end, userId: cfg.userId || undefined, calendarId: cfg.userId ? undefined : cfg.calendarId } });
       // GHL returns cancelled and deleted appointments too

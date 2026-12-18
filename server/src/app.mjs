@@ -15,7 +15,7 @@ export function makeApp({ db, cfg, deps = {} }) {
   const auth = deps.auth || makeAuth(db, cfg);
   const ghl = deps.ghl || makeGhl(cfg.ghl);
   const ai = deps.ai || makeAi(cfg.ai);
-  const cal = deps.cal || makeCalendar(cfg, { getAccessToken: u => auth.googleAccessToken(u) });
+  const cal = deps.cal || makeCalendar(cfg, { getAccessToken: u => auth.googleAccessToken(u), ghl });
   const svc = makeService({ db, cfg, ghl, ai, cal, auth });
   const webhook = makeWebhookHandler({ db, cfg, svc, recordOptOut });
 
