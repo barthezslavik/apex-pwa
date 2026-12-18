@@ -117,6 +117,16 @@ export function makeMockGhl() {
     sent: [],
     conversations: Object.entries(demo.sms).map(([c, t]) => ({ id: 'conv_' + c, contactId: c, unreadCount: t.unread, messageTypes: [2], lastMessageType: 'TYPE_SMS', lastMessageDate: Date.now(), messages: t.msgs.map((m, i) => ({ id: 'msg_' + c + '_' + i, direction: m[0] === 'in' ? 'inbound' : 'outbound', body: m[1], dateAdded: m[2], messageType: 'TYPE_SMS' })) })),
     transcripts: {
+      msg_call_lakeview: [
+        "Justin: Hi Mike, it's Justin from Apex Local Labs. Did you get a chance to look at the report for all six locations?",
+        "Client: I did. Honestly, Naperville and Oak Park worry me. They're barely above four stars.",
+        "Justin: Right. Naperville is at 4.1 with 58 reviews, Oak Park 4.0. Those two are where the plan starts.",
+        "Client: My partner David wants to see numbers before we commit to all six.",
+        "Justin: Makes sense. I'll send you the plan with pricing for all six locations by Thursday.",
+        "Client: Good. David and I will go over it, and I'll give you an answer on Friday.",
+        "Justin: Perfect. I'll call you Friday at 10am then.",
+        "Client: Works for me. Talk then.",
+      ].join('\n'),
       call_test: 'Justin: Hi, this is Justin from Apex.\nClient: Hi Justin. I looked at the report.\nJustin: Great. I will send you the contract on Friday.\nClient: OK, and I\'ll check with my partner by Thursday.',
     },
   };
@@ -149,6 +159,12 @@ export function makeMockGhl() {
       return { messageId: 'msg_out_' + seq };
     },
     async transcription(messageId) { return state.transcripts[messageId] || null; },
+    receiveSms(contactId, body) {
+      let conv = state.conversations.find(c => c.contactId === contactId);
+      if (!conv) state.conversations.push(conv = { id: 'conv_' + contactId, contactId, unreadCount: 0, messageTypes: [2], messages: [] });
+      conv.messages.push({ id: 'msg_in_' + seq++, direction: 'inbound', body, dateAdded: new Date().toISOString(), messageType: 'TYPE_SMS' });
+      conv.unreadCount = (conv.unreadCount || 0) + 1; conv.lastMessageDate = Date.now(); conv.lastMessageType = 'TYPE_SMS';
+    },
     recordingUrl(messageId) { return 'mock://recording/' + messageId; },
   };
 }

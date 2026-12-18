@@ -39,6 +39,8 @@ export const config = {
     extraCalendars: list(env.GOOGLE_EXTRA_CALENDARS), // personal calendars shared as free/busy
   },
 
+  // QA films: summaries and retries in seconds instead of minutes (never in production)
+  jobs: env.QA_FAST === '1' ? { summarizeDelay: 0, retryMs: 1500, maxAttempts: 2, tickMs: 1000 } : { summarizeDelay: 60e3, retryMs: 60e3, maxAttempts: 8, tickMs: 15e3 },
   ai: {
     provider: env.AI_PROVIDER || 'codex',            // codex (local runner) | anthropic
     runnerUrl: env.AI_RUNNER_URL || '',              // e.g. http://127.0.0.1:8792

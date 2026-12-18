@@ -1,0 +1,11 @@
+{
+  "name": "apex-bridge-qa",
+  "private": true,
+  "description": "Filmed user stories of the Apex Bridge app (mock CRM)",
+  "scripts": {
+    "films": "node run.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.57.0"
+  }
+}

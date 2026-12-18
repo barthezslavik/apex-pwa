@@ -11,7 +11,7 @@ setInterval(async () => {
   if (busy) return;
   busy = true;
   try { await app.tick(); } catch (e) { console.error('tick', e); } finally { busy = false; }
-}, 15e3);
+}, config.jobs.tickMs);
 
 // Re-plan every user's day each morning and after restarts.
 async function planAll() {

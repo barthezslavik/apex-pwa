@@ -4,3 +4,6 @@ push/.wrangler/
 server/node_modules/
 server/data/
 server/.env
+
+qa/node_modules/
+qa/videos/

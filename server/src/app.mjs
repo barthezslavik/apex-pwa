@@ -118,11 +118,11 @@ export function makeApp({ db, cfg, deps = {} }) {
         else if (j.kind === 'drafts') { await svc.drafts(p.contactId); r = 'done'; }
         else r = 'done';
       } catch (e) { r = 'retry'; db.prepare('UPDATE jobs SET error = ? WHERE id = ?').run(e.message, j.id); }
-      if (r === 'retry' && j.attempts >= 8 && j.kind === 'summarize') {
+      if (r === 'retry' && j.attempts >= (cfg.jobs?.maxAttempts ?? 8) && j.kind === 'summarize') {
         db.prepare("UPDATE calls SET status = 'no_recording', processed_at = ? WHERE id = ? AND processed_at IS NULL").run(now, p.callId);
         journal(db, 'call.no_recording', { callId: p.callId });
       }
-      if (r === 'retry' && j.attempts < 8) db.prepare('UPDATE jobs SET attempts = attempts + 1, run_at = ? WHERE id = ?').run(now + 60e3 * 2 ** j.attempts, j.id);
+      if (r === 'retry' && j.attempts < (cfg.jobs?.maxAttempts ?? 8)) db.prepare('UPDATE jobs SET attempts = attempts + 1, run_at = ? WHERE id = ?').run(now + (cfg.jobs?.retryMs ?? 60e3) * 2 ** j.attempts, j.id);
       else db.prepare('UPDATE jobs SET status = ? WHERE id = ?').run(r === 'retry' ? 'failed' : 'done', j.id);
     }
     await svc.fireReminders(now);

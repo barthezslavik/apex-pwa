@@ -150,3 +150,9 @@ nav button{font-size:10.5px}
 @keyframes fade{from{opacity:0}}
 @keyframes drop{from{transform:translateY(-130%)}}
 @keyframes rot{to{transform:rotate(360deg)}}
+
+.card.review{display:block;width:100%;text-align:left;border:1.5px solid #E8833A;background:#FFF6EE;font:inherit;color:inherit;cursor:pointer}
+.card.review .ttl{margin-top:2px}
+label.promise{align-items:flex-start;gap:10px;cursor:pointer}
+label.promise input{margin-top:4px;width:18px;height:18px;accent-color:#2E9E6B}
+.screen .notice{background:rgba(232,131,58,.18);border:1px solid rgba(232,131,58,.5);color:#ffd9bd;border-radius:12px;padding:10px 14px;max-width:300px;font-size:15px}

@@ -1,11 +1,11 @@
 (function () {
 'use strict';
 var KEY = 'apex-bridge-demo-en-v1';
-var VERSION = 'v15';
+var VERSION = 'v16';
 // Push server (push/server.mjs on the VPS). Empty = push disabled.
 var PUSH_API = 'https://push.hor1zon.tech';
 // Backend API: local server when the app itself runs on localhost (npm run dev in server/)
-var API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://' + location.hostname + ':8791' : PUSH_API;
+var API = (function () { try { return localStorage.getItem('apex.api'); } catch (e) { return null; } })() || (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://' + location.hostname + ':8791' : PUSH_API);
 var C = DEMO.contacts;
 var S; // state (copy of demo data + user actions), kept in localStorage
 
@@ -66,7 +66,7 @@ function srv(path, body) {
   if (body) h['Content-Type'] = 'application/json';
   return fetch(API + path, body ? { method: 'POST', headers: h, body: JSON.stringify(body) } : { headers: h })
     .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) {
-      if (r.status === 401 && S.srv) { S.srv = null; save(); }
+      if (r.status === 401 && S.srv) { signedOut('Your access was revoked or your session ended. Ask the admin for a new sign-in link.'); }
       if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
 }
 function srvConnect() {
@@ -90,7 +90,7 @@ function srvDisconnect() {
 }
 // Real CRM data (source "ghl") replaces the demo timeline and tasks; mock server data is merged into the demo.
 function applyReal(d) {
-  if (!d || d.source !== 'ghl') return;
+  if (!d || (d.source !== 'ghl' && d.source !== 'mock')) return;
   Object.keys(d.contacts || {}).forEach(function (id) {
     var c = d.contacts[id];
     C[id] = { company: c.company, person: c.person, phone: c.phone, mode: 'sales', points: 0, role: c.role || '', last: c.last || 'No notes yet', goals: '', problems: '', decides: '', prefers: '',
@@ -100,12 +100,13 @@ function applyReal(d) {
   Object.keys(d.sms || {}).forEach(function (id) {
     if (!C[id]) return;
     var t = d.sms[id], old = S.sms[id] && S.sms[id].live ? S.sms[id] : null;
-    keep[id] = { live: true, unread: t.unread, msgs: old ? old.msgs : (t.last ? [[t.lastDir === 'outbound' ? 'out' : 'in', t.last, t.ts ? hm(t.ts) : '']] : []), drafts: old ? old.drafts : [], di: 0 };
+    keep[id] = { live: true, unread: t.unread, msgs: old ? old.msgs : (t.last ? [[t.lastDir === 'outbound' ? 'out' : 'in', t.last, when(t.ts)]] : []), drafts: old ? old.drafts : [], di: 0 };
   });
   S.sms = keep;
   // keep only calls made from this phone to CRM contacts (demo seed calls go away)
   S.calls = S.calls.filter(function (x) { return !x.crm && x.personal && (!x.c || (C[x.c] && C[x.c].live)); }).concat((d.calls || []).filter(function (x) { return x.source === 'ghl'; }).map(function (x) {
-    return { id: x.id, c: x.c, dir: x.dir, ts: x.ts, dur: x.dur || 0, rec: x.rec, norec: x.noRecording, sum: x.summary || null, phone: x.phone || (C[x.c] && C[x.c].phone) || '', crm: true };
+    return { id: x.id, c: x.c, dir: x.dir, ts: x.ts, dur: x.dur || 0, rec: x.rec, norec: x.noRecording, sum: x.summary || null, phone: x.phone || (C[x.c] && C[x.c].phone) || '', crm: true,
+      review: x.needsConfirm ? { outcome: x.outcome, next: x.next || '', due: x.due || '', promises: x.promises || [] } : null };
   }));
   S.last = {};
   DEMO.events = (d.events || []).filter(function (e) { return C[e.c]; }).map(function (e) { return { id: e.id, time: e.time, type: e.type, c: e.c, k: e.k, s: e.d || '', mode: 'sales' }; });
@@ -115,7 +116,8 @@ function applyReal(d) {
     return { time: e ? e.time : x.suggest, c: x.c, text: x.text + ' · suggest ' + x.suggest };
   });
   S.promises = (d.promises || []).filter(function (p) { return C[p.c]; }).map(function (p) {
-    return { id: p.id, c: p.c, text: p.text, due: p.due ? new Date(p.due).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '', owner: p.owner || 'Justin', done: p.done, srv: true };
+    var dd = p.due ? new Date(p.due) : null;
+    return { id: p.id, c: p.c, text: p.text, due: !dd ? '' : isNaN(dd) ? String(p.due) : dd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), owner: p.owner || 'Justin', done: p.done, srv: true };
   });
   S.mode = 'sales';
 }
@@ -123,13 +125,13 @@ function srvSync(loud) {
   if (!S.srv) return Promise.resolve();
   return srv('/api/day').then(function (d) {
     var added = 0;
-    if (d.source === 'ghl') { S.srv.last = d; applyReal(d); }
+    if (d.source === 'ghl' || d.source === 'mock') { S.srv.last = d; applyReal(d); }
     Object.keys(d.contacts || {}).forEach(function (id) {
       if (C[id]) return;
       var c = d.contacts[id];
       C[id] = { company: c.company, person: c.person, phone: c.phone, mode: 'sales', points: 0, role: '', last: '', goals: '', problems: '', decides: '', prefers: '', locations: [], opps: '', history: [], stopped: c.stopped };
     });
-    if (d.source !== 'ghl') (d.promises || []).forEach(function (p) {
+    if (d.source !== 'ghl' && d.source !== 'mock') (d.promises || []).forEach(function (p) {
       var local = String(p.id).replace(/^task_/, '');
       if (!C[p.c] || S.promises.some(function (x) { return x.id === p.id || x.id === local || (x.c === p.c && x.text === p.text); })) return;
       S.promises.push({ id: p.id, c: p.c, text: p.text, due: p.due ? new Date(p.due).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '', owner: p.owner || 'Justin', done: p.done, srv: true });
@@ -166,7 +168,16 @@ function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 }
 
+var POLL_MS = Number((function () { try { return localStorage.getItem('apex.poll'); } catch (e) { return 0; } })()) || 60000;
+setInterval(function () { if (S.srv && !document.hidden && !$('#sheet')) srvSync(); }, POLL_MS);
+document.addEventListener('visibilitychange', function () { if (!document.hidden && S.srv) srvSync(); });
 function start() {
+  if (!S.user && S.srv && S.srv.token) {
+    $('#root').innerHTML = '<div class="screen dark"><h1>Signing in…</h1></div>';
+    srv('/api/me').then(function (me) { var nm = me.name || me.email.split('@')[0]; S.user = { name: nm.charAt(0).toUpperCase() + nm.slice(1), email: me.email }; save(); start(); toast('Signed in as ' + me.email); })
+      .catch(function () { S.srv = null; save(); renderLogin(); });
+    return;
+  }
   if (!S.user) return renderLogin();
   if (S.srv && S.srv.last) applyReal(S.srv.last);
   render();
@@ -268,11 +279,17 @@ function rerenderOpen() { if ($('#sheet') && $('#sheet').dataset.kind === 'profi
 
 // ---------- sign-in ----------
 function renderLogin() {
+  var msg = sessionStorage.getItem('apex.msg'); sessionStorage.removeItem('apex.msg');
   $('#root').innerHTML =
     '<div class="screen dark"><img src="icons/icon-192.png" alt=""><h1>Apex Bridge</h1>' +
-    '<p>Apex team members only</p>' +
-    '<button class="gbtn" data-act="login"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>Sign in with Google</button>' +
-    '<p class="small">@apexlocallabs.com accounts only · demo mode, sign-in is simulated</p></div>';
+    '<p>Apex team members only</p>' + (msg ? '<p class="notice">' + esc(msg) + '</p>' : '') +
+    '<p class="small" style="max-width:290px">To sign in, open the sign-in link your admin sent you on this phone.</p>' +
+    '<button class="link" data-act="login" style="margin-top:18px">Look around in demo mode</button></div>';
+}
+// Signed out by the server: forget everything from the CRM and show the sign-in screen.
+function signedOut(msg) {
+  var push = S.pushSub; S = fresh(); S.pushSub = push; save();
+  sessionStorage.setItem('apex.msg', msg); location.replace(location.pathname);
 }
 
 // ---------- main screen ----------
@@ -286,7 +303,7 @@ function render() {
   var unread = Object.keys(S.sms).reduce(function (n, k) { return n + (S.sms[k].unread || 0); }, 0);
   $('#root').innerHTML =
     '<header class="top"><div class="top-row"><div><small>' + esc(d.charAt(0).toUpperCase() + d.slice(1)) + '</small>' +
-    '<h2>' + (S.mode === 'sales' ? 'Sales' : 'Clients') + (S.srv && S.srv.last ? '<span class="demo" style="background:#2E9E6B;color:#fff">LIVE</span>' : '<span class="demo">DEMO</span>') + '</h2></div>' +
+    '<h2>' + (S.mode === 'sales' ? 'Sales' : 'Clients') + (S.srv && S.srv.last ? (S.srv.last.source === 'ghl' ? '<span class="demo" style="background:#2E9E6B;color:#fff">LIVE</span>' : '<span class="demo" style="background:#6B5BD6;color:#fff">TEST CRM</span>') : '<span class="demo">DEMO</span>') + '</h2></div>' +
     '<button class="ava" data-act="profile">' + esc(S.user.name.charAt(0)) + '</button></div>' +
     '<div class="seg"><button data-act="mode" data-v="sales" class="' + (S.mode === 'sales' ? 'on' : '') + '">Sales</button>' +
     '<button data-act="mode" data-v="account" class="' + (S.mode === 'account' ? 'on' : '') + '">Clients</button></div></header>' +
@@ -317,7 +334,9 @@ function viewToday() {
   var n = nowHM();
   items.push({ t: n, html: '<div class="nowline">' + n + '</div>', now: 1 });
   items.sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : (a.now ? -1 : 1); });
-  return (pushState() === 'on' ? '' : pushCard()) + '<div class="prog"><span><b>' + plural(calls, 'task', 'tasks', 'tasks') + '</b></span><span><b>' + plural(meets, 'meeting', 'meetings', 'meetings') + '</b></span><span><b>' + done + '</b> done</span></div>' +
+  var toReview = S.calls.filter(function (x) { return x.review; });
+  return toReview.map(function (x) { var w = who(x); return '<button class="card review" data-act="callinfo" data-id="' + x.id + '"><div class="ai">✦ Call summary ready</div><div class="ttl">' + esc(w.company) + ' · ' + esc(w.person) + '</div><div class="sub">Check it and confirm: it goes to the CRM with ' + plural(x.review.promises.length, 'task', 'tasks', 'tasks') + '</div></button>'; }).join('') +
+    (pushState() === 'on' ? '' : pushCard()) + '<div class="prog"><span><b>' + plural(calls, 'task', 'tasks', 'tasks') + '</b></span><span><b>' + plural(meets, 'meeting', 'meetings', 'meetings') + '</b></span><span><b>' + done + '</b> done</span></div>' +
     '<div class="tl">' + items.map(function (i) { return i.html; }).join('') + '</div>';
 }
 
@@ -363,6 +382,13 @@ function dayLabel(ts) {
   var diff = Math.round((t - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
   return diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
 }
+// A time for a message: "14:05" today, "Yesterday 14:05" before; text the CRM gave us as is.
+function when(ts) {
+  if (!ts) return '';
+  var n = typeof ts === 'number' ? ts : Date.parse(ts);
+  if (isNaN(n)) return String(ts);
+  var l = dayLabel(n); return (l === 'Today' ? '' : l + ' ') + hm(n);
+}
 function hm(ts) { var d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 var DIR = {
   in: ['Incoming', '<svg viewBox="0 0 24 24" class="dir in"><path d="M17 7 7 17M7 9v8h8"/></svg>'],
@@ -384,7 +410,7 @@ function viewLog() {
   list.forEach(function (x) {
     var l = dayLabel(x.ts); if (l !== day) { day = l; html += '<h3>' + esc(l) + '</h3>'; }
     var w = who(x), st = x.dir === 'missed' ? '<span class="tag red">missed</span>' : x.noanswer ? '<span class="tag">no answer</span>' :
-      x.personal ? '<span class="tag orange">from phone</span>' : x.norec ? '<span class="tag red">no recording</span>' : x.rec ? '<span class="tag green">recorded</span>' : '<span class="tag">no recording</span>';
+      x.personal ? '<span class="tag orange">from phone</span>' : x.review ? '<span class="tag orange">✦ confirm summary</span>' : x.norec ? '<span class="tag red">no recording</span>' : x.rec ? '<span class="tag green">recorded</span>' : '<span class="tag">no recording</span>';
     html += '<div class="card row' + (x.dir === 'missed' && !x.seen ? ' unseen' : '') + '"><span class="dirw">' + DIR[x.dir][1] + '</span>' +
       '<div class="grow" data-act="callinfo" data-id="' + x.id + '"><div class="ttl' + (x.dir === 'missed' ? ' red' : '') + '">' + esc(w.company) + '</div>' +
       '<div class="sub">' + esc(w.person) + ' · ' + hm(x.ts) + (x.dur ? ' · ' + dur(x.dur) : '') + ' ' + st + '</div></div>' +
@@ -392,8 +418,36 @@ function viewLog() {
   });
   return html + (list.length ? '' : '<div class="empty">No calls</div>');
 }
+var OUTCOMES = [['agreed', 'Agreed'], ['call_back', 'Call back'], ['declined', 'Declined'], ['no_answer', 'No answer'], ['other', 'Other']];
+function reviewSheet(id) {
+  var x = S.calls.filter(function (y) { return y.id === id; })[0]; if (!x || !x.review) return;
+  var w = who(x), r = x.review;
+  sheet('<h2>Call summary</h2><div class="sub">' + esc(w.company) + ' · ' + esc(w.person) + ' · ' + esc(dayLabel(x.ts)) + ', ' + hm(x.ts) + (x.dur ? ' · ' + dur(x.dur) : '') + '</div>' +
+    '<div class="card" style="margin-top:12px"><div class="ai">✦ Summary from the recording · not in the CRM until you confirm</div><div style="margin-top:4px">' + esc(x.sum) + '</div></div>' +
+    '<h3>Outcome</h3><div class="chips" id="ochips">' + OUTCOMES.map(function (o) { return '<button data-act="chip" data-v="' + o[0] + '" class="' + (o[0] === r.outcome ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+    '<h3>Next step</h3><div class="field"><label>What</label><input id="onext" value="' + esc(r.next) + '"></div><div class="field"><label>When</label><input id="odate" value="' + esc(r.due) + '"></div>' +
+    (r.promises.length ? '<h3>Promises → CRM tasks</h3>' + r.promises.map(function (p, i) {
+      return '<label class="card row promise"><input type="checkbox" data-pi="' + i + '" checked><div class="grow"><div>' + esc(p.text) + (p.due ? ' · <b>' + esc(p.due) + '</b>' : '') + '</div>' +
+        '<div class="sub">"' + esc(p.evidence) + '"</div></div><span class="tag ' + (p.owner === 'client' ? 'blue' : 'orange') + '">' + (p.owner === 'client' ? 'Client' : 'Justin') + '</span></label>';
+    }).join('') : '') +
+    '<div class="field"><label>Correction</label><textarea id="onote" rows="2" placeholder="Anything the summary got wrong"></textarea></div>' +
+    '<button class="btn ghost wide" data-act="voice">🎙 Fix by voice</button>' +
+    '<button class="btn ok wide" style="margin-top:10px" data-act="review-ok" data-id="' + x.id + '">Confirm · save to the CRM</button>');
+}
+function reviewConfirm(id) {
+  var x = S.calls.filter(function (y) { return y.id === id; })[0]; if (!x || !x.review) return;
+  var out = (document.querySelector('#ochips .on') || { dataset: {} }).dataset.v || x.review.outcome;
+  var label = (OUTCOMES.filter(function (o) { return o[0] === out; })[0] || [0, out])[1];
+  var picked = x.review.promises.filter(function (p, i) { var c = document.querySelector('[data-pi="' + i + '"]'); return c && c.checked; });
+  var b = document.querySelector('[data-act="review-ok"]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; }
+  srv('/api/calls/' + id + '/confirm', { summary: label + '. ' + x.sum, nextStep: $('#onext').value.trim(), due: $('#odate').value.trim(), note: $('#onote').value.trim(),
+    promises: picked.map(function (p) { return { text: (p.owner === 'client' ? (C[x.c] ? C[x.c].person + ': ' : 'Client: ') : '') + p.text, due: p.due }; }) })
+    .then(function () { x.review = null; save(); closeSheet(); toast('Saved to the CRM · ' + plural(picked.length, 'task', 'tasks', 'tasks')); return srvSync(); })
+    .catch(function (e) { toast('CRM: ' + e.message); if (b) { b.disabled = false; b.textContent = 'Confirm · save to the CRM'; } });
+}
 function callInfoSheet(id) {
   var x = S.calls.filter(function (y) { return y.id === id; })[0]; if (!x) return;
+  if (x.review) return reviewSheet(id);
   if (x.dir === 'missed' && !x.seen) { x.seen = true; save(); render(); }
   var w = who(x);
   sheet('<div class="row"><span class="dirw">' + DIR[x.dir][1] + '</span><div class="grow"><h2>' + esc(w.company) + '</h2>' +
@@ -489,7 +543,7 @@ function threadSheet(k, loaded) {
     sheet('<h2>' + esc(c.company) + '</h2><div class="sub">Loading messages…</div>');
     srv('/api/sms/' + k).then(function (r) {
       var t = S.sms[k] = S.sms[k] || { live: true, unread: 0, msgs: [], drafts: [], di: 0 };
-      t.msgs = r.messages.map(function (m) { return [m.direction === 'outbound' ? 'out' : 'in', m.body, m.ts ? dayLabel(Date.parse(m.ts)) + ' ' + hm(Date.parse(m.ts)) : '']; });
+      t.msgs = r.messages.map(function (m) { return [m.direction === 'outbound' ? 'out' : 'in', m.body, when(m.ts)]; });
       t.drafts = t.drafts && t.drafts.length ? t.drafts : ['✦ Writing a draft…'];
       threadSheet(k, true);
       // the AI draft takes a few seconds: show the thread first, fill the draft when it is ready
@@ -652,6 +706,7 @@ document.addEventListener('click', function (ev) {
   else if (a === 'dial') startCall(null, null, $('#dialnum').value);
   else if (a === 'cf') { S.cf = d.v; save(); render(); }
   else if (a === 'callinfo') callInfoSheet(d.id);
+  else if (a === 'review-ok') reviewConfirm(d.id);
   else if (a === 'chip') { document.querySelectorAll('#ochips button').forEach(function (x) { x.classList.toggle('on', x === b); }); }
   else if (a === 'voice' && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
     var R = window.SpeechRecognition || window.webkitSpeechRecognition, rec = new R();
@@ -671,7 +726,15 @@ document.addEventListener('click', function (ev) {
     setTimeout(function () { var i = $('#odate'); if (i) { i.value = 'Mon, 10:00'; b.textContent = '🎙 Fix by voice'; b.disabled = false; toast('"Move it to Monday 10 am" → date updated'); } }, 1600);
   }
   else if (a === 'confirm') confirmOutcome();
-  else if (a === 'toggle') { S.promises.forEach(function (p) { if (p.id === d.id) p.done = !p.done; }); save(); render(); }
+  else if (a === 'toggle') {
+    S.promises.forEach(function (p) {
+      if (p.id !== d.id) return;
+      p.done = !p.done;
+      if (p.srv && S.srv) srv('/api/tasks/' + p.c + '/' + p.id + '/done', { done: p.done }).then(function () { toast(p.done ? 'Done · marked in the CRM' : 'Reopened in the CRM'); })
+        .catch(function (e) { p.done = !p.done; save(); render(); toast('CRM: ' + e.message); });
+    });
+    save(); render();
+  }
   else if (a === 'thread') threadSheet(d.c);
   else if (a === 'redraft') { var t = S.sms[d.c]; t.di = (t.di + 1) % t.drafts.length; $('#draft').value = t.drafts[t.di]; }
   else if (a === 'send' && S.srv && !d.local) {

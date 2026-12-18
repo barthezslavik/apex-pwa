@@ -1,0 +1,30 @@
+const { connect, open, openSignedIn, signInLink, revoke, ghl, text } = require('../lib.cjs');
+const run = (fn) => (async () => { const b = await connect(); try { await fn(b); } finally { await b.close(); } })().catch((e) => { console.error(e); process.exit(1); });
+const tab = (p, v) => p.locator('nav [data-v="' + v + '"]').click();
+
+run(async (b) => {
+  const s = await openSignedIn(b, { title: 'Итог звонка от ИИ', goal: 'После звонка ИИ делает итог и задачи, Джастин проверяет и одним нажатием отправляет в CRM' });
+  const p = s.page;
+  await s.say('Джастин поговорил с Mike Ross из Lakeview Dental через Lead Connector');
+  await p.waitForTimeout(1200);
+  const t0 = Date.now();
+  await ghl({ type: 'OutboundMessage', messageType: 'CALL', messageId: 'msg_call_lakeview', contactId: 'lakeview', to: '+1 (312) 555-0141', callDuration: 312, callStatus: 'completed', attachments: ['https://recording/msg_call_lakeview'] });
+  await s.say('GHL записал звонок. ИИ слушает запись и пишет итог');
+  await p.locator('button.card.review').waitFor({ timeout: 300000 });
+  const sec = Math.round((Date.now() - t0) / 1000);
+  await s.say('Через ' + sec + ' секунд итог уже ждёт Джастина');
+  await p.waitForTimeout(1200);
+  await p.locator('button.card.review').click();
+  await p.waitForSelector('[data-act="review-ok"]');
+  await s.say('Итог, исход, следующий шаг и обещания. У каждого обещания цитата из разговора');
+  await text(p);
+  await s.say('Всё верно. Джастин подтверждает');
+  await p.locator('[data-act="review-ok"]').click();
+  await p.waitForFunction(() => !document.querySelector('#sheet'), null, { timeout: 20000 });
+  await p.waitForTimeout(1500);
+  await s.say('Обещания стали задачами в CRM');
+  await tab(p, 'deals');
+  await p.waitForTimeout(800);
+  await text(p);
+  await s.close('Пройдено: итог и задачи в CRM через ' + sec + ' секунд после звонка, без выдуманных обещаний');
+});

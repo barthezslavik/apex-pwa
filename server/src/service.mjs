@@ -94,7 +94,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     const ours = db.prepare('SELECT * FROM calls WHERE ts > ? ORDER BY ts DESC LIMIT 100').all(now - 7 * 864e5).map(r => ({
       id: r.id, c: r.contact_id, phone: r.phone, dir: r.status && /no-answer|missed/.test(r.status) && r.direction === 'inbound' ? 'missed' : r.direction === 'inbound' ? 'in' : 'out',
       ts: r.ts, dur: r.duration, status: r.status, rec: Boolean(r.has_recording) && r.status !== 'no_recording', noRecording: r.status === 'no_recording',
-      summary: r.summary, next: r.next_step, due: r.next_due, needsConfirm: Boolean(r.processed_at && !r.confirmed_at && r.summary), source: r.source,
+      summary: r.summary, outcome: r.outcome, next: r.next_step, due: r.next_due, promises: r.ai_json ? (JSON.parse(r.ai_json).promises || []) : [], needsConfirm: Boolean(r.processed_at && !r.confirmed_at && r.summary), source: r.source,
     }));
     const ghlIds = new Set(ours.map(o => 'ghl_' + String(o.id).replace(/^call_/, '')));
     const calls = [...ours, ...ghlCalls.filter(x => !ghlIds.has(x.id))].sort((a, b) => b.ts - a.ts);
@@ -163,7 +163,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     if (evt.direction === 'inbound' && /no-answer|missed|busy|voicemail/i.test(evt.status || '')) {
       for (const u of allUsers()) pushTo(u.id, { title: 'Missed call', body: 'Call back ' + (evt.phone || ''), url: './#log', tag: 'missed-' + id });
     }
-    if ((evt.duration || 0) >= 20) enqueue(db, 'summarize', { callId: id }, 60e3);
+    if ((evt.duration || 0) >= 20) enqueue(db, 'summarize', { callId: id }, cfg.jobs?.summarizeDelay ?? 60e3);
     return id;
   }
 
@@ -192,8 +192,9 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     const dueIso = due && !isNaN(Date.parse(due)) ? new Date(due).toISOString() : undefined;
     if (row.contact_id) {
       if (body) await ghl.addNote(row.contact_id, body);
-      if (nextStep) created.push(await ghl.createTask(row.contact_id, { title: nextStep, body: due && !dueIso ? 'Due: ' + due : undefined, dueDate: dueIso, assignedTo: user.ghl_user_id || cfg.ghl.userId || undefined }));
-      for (const p of promises) created.push(await ghl.createTask(row.contact_id, { title: p.text, dueDate: p.due || undefined, assignedTo: user.ghl_user_id || cfg.ghl.userId || undefined }));
+      // the next step is usually one of the promises: a separate task only when no promise was confirmed
+      if (nextStep && !promises.length) created.push(await ghl.createTask(row.contact_id, { title: nextStep, body: due && !dueIso ? 'Due: ' + due : undefined, dueDate: dueIso, assignedTo: user.ghl_user_id || cfg.ghl.userId || undefined }));
+      for (const p of promises) created.push(await ghl.createTask(row.contact_id, { title: p.text + (p.due ? ' (' + p.due + ')' : ''), assignedTo: user.ghl_user_id || cfg.ghl.userId || undefined }));
     }
     db.prepare('UPDATE calls SET confirmed_at = ?, note = ?, next_step = ?, next_due = ? WHERE id = ?').run(Date.now(), note || null, nextStep || row.next_step, due || row.next_due, callId);
     journal(db, 'call.confirmed', { contactId: row.contact_id, userId: user.id, summary: summary || row.summary, tasks: created.length });
@@ -250,6 +251,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
   // ---------- inbound SMS ----------
   async function inboundSms({ contactId, body, messageId }) {
     journal(db, 'sms.inbound', { contactId, messageId });
+    if (ghl.receiveSms) ghl.receiveSms(contactId, body); // mock CRM only: the message lands in the thread as GHL would show it
     if (isOptOutMessage(body)) {
       const canceled = recordOptOut(db, contactId, 'sms:' + messageId);
       return { optOut: true, canceled };
