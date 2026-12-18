@@ -36,6 +36,12 @@ The other endpoints are `POST /api/calls`, `POST /api/calls/:id/confirm`, `POST 
 ## Sign-in before Google OAuth is set up
 
 On the server, `sudo /opt/apex-bridge/server/deploy/link.sh justin@apexlocallabs.com 72` prints a one-time link (single use, valid up to 72 h).
+```
+
+Revoke access (ends sessions at once, new links stop working):
+
+```
+sudo /opt/apex-bridge/server/deploy/revoke.sh someone@apexlocallabs.com
 Opening it on the phone signs the app in. In mock mode (no `GHL_TOKEN`) the app can also use a dev sign-in.
 
 ## Needed from the client to go live
