@@ -3,6 +3,7 @@
 // each one against the live account on day one (spec: "что уточнить в первый день").
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { resolveDue } from './due.mjs';
 
 // Small TTL cache so a day sync doesn't refetch every note and thread each time.
 function ttlCache(ms) {
@@ -61,6 +62,7 @@ export function makeGhl(cfg, { fetchImpl = fetch, cacheMs = 5 * 60e3 } = {}) {
       const r = await call('GET', '/calendars/' + calId + '/free-slots', { query: { startDate: start, endDate: end, timezone: tz, userId: cfg.userId || undefined }, version: '2021-04-15' });
       return Object.entries(r).filter(([k]) => /^\d{4}-\d{2}-\d{2}$/.test(k)).flatMap(([, v]) => (v.slots || []).map(s => Date.parse(s))).filter(n => !isNaN(n)).sort((a, b) => a - b);
     },
+    async markRead(conversationId) { return call('PUT', '/conversations/' + conversationId, { body: { locationId: loc, unreadCount: 0 }, version: '2021-04-15' }); },
     async calendarEvents({ start, end }) {
       const r = await call('GET', '/calendars/events', { query: { locationId: loc, startTime: start, endTime: end, userId: cfg.userId || undefined, calendarId: cfg.userId ? undefined : cfg.calendarId } });
       // GHL returns cancelled and deleted appointments too
@@ -113,21 +115,26 @@ export function loadDemo() {
 export function makeMockGhl() {
   const demo = loadDemo();
   const today = new Date(); today.setHours(0, 0, 0, 0);
+  const iso = (s, opts) => { const n = resolveDue(s, opts); return n ? new Date(n).toISOString() : null; };
   const at = hm => { const [h, m] = hm.split(':').map(Number); return new Date(today.getTime() + (h * 60 + m) * 60e3); };
   const contacts = Object.entries(demo.contacts).map(([id, c]) => {
     const [firstName, ...rest] = c.person.split(' ');
-    return { id, firstName, lastName: rest.join(' '), name: c.person, companyName: c.company, phone: c.phone, tags: [c.mode], customFields: [{ id: 'cf_role', value: [c.role] }], demo: c };
+    return { id, firstName, lastName: rest.join(' '), name: c.person, companyName: c.company, phone: c.phone, tags: [c.mode], dnd: Boolean(c.stopped), customFields: [{ id: 'cf_role', value: [c.role] }], demo: c };
   });
   contacts.push({ id: 'newlead', firstName: 'Rita', lastName: 'Gomez', name: 'Rita Gomez', companyName: 'Gomez Bakery', phone: '+1 (312) 555-0177', tags: ['sales'], source: 'apexlocalaudit.com', dateAdded: new Date().toISOString(), customFields: [{ id: 'cf_role', value: ['Owner'] }], demo: null });
   contacts.push({ id: 'test', firstName: 'Test', lastName: 'Test', name: 'Test Test', companyName: 'Test Company', phone: '+1 (312) 555-0100', tags: ['test'], demo: null });
 
   const state = {
     contacts,
-    events: demo.events.filter(e => e.type === 'meet').map(e => ({ id: 'ev_' + e.id, title: e.k + ' · ' + demo.contacts[e.c].company, contactId: e.c, startTime: at(e.time).toISOString(), endTime: new Date(at(e.time).getTime() + 30 * 60e3).toISOString(), address: demo.contacts[e.c].meet || '' })),
-    tasks: demo.promises.map(p => ({ id: 'task_' + p.id, contactId: p.c, title: p.text, dueDate: p.due, assignedTo: p.owner, completed: p.done })),
+    events: demo.events.filter(e => e.type === 'meet').map(e => ({ id: 'ev_' + e.id, title: e.k + ' · ' + demo.contacts[e.c].company, contactId: e.c, startTime: at(e.time).toISOString(), endTime: new Date(at(e.time).getTime() + 30 * 60e3).toISOString(), address: demo.contacts[e.c].meet || 'https://meet.google.com/' + ['qdx-ruvm-kfa', 'wpk-ahzt-mne', 'bvr-jqsx-ylo'][e.id.length % 3] })),
+    tasks: demo.promises.map(p => ({ id: 'task_' + p.id, contactId: p.c, title: p.text, dueDate: iso(p.due), assignedTo: p.owner, completed: p.done })),
     notes: [],
     sent: [],
-    conversations: Object.entries(demo.sms).map(([c, t]) => ({ id: 'conv_' + c, contactId: c, unreadCount: t.unread, messageTypes: [2], lastMessageType: 'TYPE_SMS', lastMessageDate: Date.now(), messages: t.msgs.map((m, i) => ({ id: 'msg_' + c + '_' + i, direction: m[0] === 'in' ? 'inbound' : 'outbound', body: m[1], dateAdded: m[2], messageType: 'TYPE_SMS' })) })),
+    conversations: Object.entries(demo.sms).map(([c, t]) => {
+      const messages = t.msgs.map((m, i) => ({ id: 'msg_' + c + '_' + i, direction: m[0] === 'in' ? 'inbound' : 'outbound', body: m[1], dateAdded: iso(m[2], { past: true, defaultHour: 12 }) || new Date().toISOString(), messageType: 'TYPE_SMS' }));
+      const last = messages[messages.length - 1];
+      return { id: 'conv_' + c, contactId: c, unreadCount: last && last.direction === 'inbound' ? t.unread : 0, messageTypes: [2], lastMessageType: 'TYPE_SMS', lastMessageDate: last ? Date.parse(last.dateAdded) : Date.now(), lastMessageBody: last?.body, messages };
+    }),
     transcripts: {
       msg_call_lakeview: [
         "Justin: Hi Mike, it's Justin from Apex Local Labs. Did you get a chance to look at the report for all six locations?",
@@ -162,12 +169,14 @@ export function makeMockGhl() {
     async setTaskDone(contactId, taskId, completed) { const t = state.tasks.find(x => x.id === taskId); if (t) t.completed = completed; return t; },
     async addNote(contactId, body) { const n = { id: 'note_' + seq++, contactId, body }; state.notes.push(n); return n; },
     async recentConversations() { return state.conversations; },
+    async markRead(conversationId) { const c = state.conversations.find(x => x.id === conversationId); if (c) c.unreadCount = 0; return {}; },
     async messages(conversationId) { return state.conversations.find(c => c.id === conversationId)?.messages || []; },
     async sendSms({ contactId, message }) {
       state.sent.push({ contactId, message });
       let conv = state.conversations.find(c => c.contactId === contactId);
       if (!conv) state.conversations.push(conv = { id: 'conv_' + contactId, contactId, unreadCount: 0, messages: [] });
       conv.messages.push({ id: 'msg_out_' + seq++, direction: 'outbound', body: message, dateAdded: new Date().toISOString(), messageType: 'TYPE_SMS' });
+      conv.lastMessageDate = Date.now(); conv.lastMessageBody = message; conv.lastMessageDirection = 'outbound'; conv.unreadCount = 0;
       return { messageId: 'msg_out_' + seq };
     },
     async transcription(messageId) { return state.transcripts[messageId] || null; },
@@ -175,7 +184,7 @@ export function makeMockGhl() {
       let conv = state.conversations.find(c => c.contactId === contactId);
       if (!conv) state.conversations.push(conv = { id: 'conv_' + contactId, contactId, unreadCount: 0, messageTypes: [2], messages: [] });
       conv.messages.push({ id: 'msg_in_' + seq++, direction: 'inbound', body, dateAdded: new Date().toISOString(), messageType: 'TYPE_SMS' });
-      conv.unreadCount = (conv.unreadCount || 0) + 1; conv.lastMessageDate = Date.now(); conv.lastMessageType = 'TYPE_SMS';
+      conv.unreadCount = (conv.unreadCount || 0) + 1; conv.lastMessageDate = Date.now(); conv.lastMessageType = 'TYPE_SMS'; conv.lastMessageBody = body; conv.lastMessageDirection = 'inbound';
     },
     recordingUrl(messageId) { return 'mock://recording/' + messageId; },
   };

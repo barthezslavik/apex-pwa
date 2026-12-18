@@ -100,12 +100,15 @@ function applyReal(d) {
   Object.keys(d.sms || {}).forEach(function (id) {
     if (!C[id]) return;
     var t = d.sms[id], old = S.sms[id] && S.sms[id].live ? S.sms[id] : null;
-    keep[id] = { live: true, unread: t.unread, msgs: old ? old.msgs : (t.last ? [[t.lastDir === 'outbound' ? 'out' : 'in', t.last, when(t.ts)]] : []), drafts: old ? old.drafts : [], di: 0 };
+    var same = old && old.ts === t.ts, read = old && old.readTs && t.ts && t.ts <= old.readTs;
+    keep[id] = { live: true, ts: t.ts, readTs: old ? old.readTs : 0, unread: t.lastDir === 'outbound' || read ? 0 : t.unread,
+      msgs: same ? old.msgs : (t.last ? [[t.lastDir === 'outbound' ? 'out' : 'in', t.last, when(t.ts)]] : []), drafts: same ? old.drafts : [], di: 0 };
   });
   S.sms = keep;
   // keep only calls made from this phone to CRM contacts (demo seed calls go away)
+  var seen = {}; S.calls.forEach(function (x) { if (x.seen) seen[x.id] = true; });
   S.calls = S.calls.filter(function (x) { return !x.crm && x.personal && (!x.c || (C[x.c] && C[x.c].live)); }).concat((d.calls || []).filter(function (x) { return x.source === 'ghl'; }).map(function (x) {
-    return { id: x.id, c: x.c, dir: x.dir, ts: x.ts, dur: x.dur || 0, rec: x.rec, norec: x.noRecording, sum: x.summary || null, phone: x.phone || (C[x.c] && C[x.c].phone) || '', crm: true,
+    return { id: x.id, c: x.c, dir: x.dir, ts: x.ts, dur: x.dur || 0, rec: x.rec, norec: x.noRecording, sum: x.summary || null, phone: x.phone || (C[x.c] && C[x.c].phone) || '', crm: true, seen: !!seen[x.id],
       review: x.needsConfirm ? { outcome: x.outcome, next: x.next || '', due: x.due || '', promises: x.promises || [] } : null };
   }));
   S.last = {};
@@ -169,7 +172,7 @@ function boot() {
 }
 
 var POLL_MS = Number((function () { try { return localStorage.getItem('apex.poll'); } catch (e) { return 0; } })()) || 60000;
-setInterval(function () { if (S.srv && !document.hidden && !$('#sheet')) srvSync(); }, POLL_MS);
+setInterval(function () { if (!S.srv || document.hidden) return; if ($('#sheet')) srv('/api/me').catch(function () {}); else srvSync(); }, POLL_MS);
 document.addEventListener('visibilitychange', function () { if (!document.hidden && S.srv) srvSync(); });
 function start() {
   if (!S.user && S.srv && S.srv.token) {
@@ -335,7 +338,7 @@ function viewToday() {
   items.push({ t: n, html: '<div class="nowline">' + n + '</div>', now: 1 });
   items.sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : (a.now ? -1 : 1); });
   var toReview = S.calls.filter(function (x) { return x.review; });
-  return toReview.map(function (x) { var w = who(x); return '<button class="card review" data-act="callinfo" data-id="' + x.id + '"><div class="ai">✦ Call summary ready</div><div class="ttl">' + esc(w.company) + ' · ' + esc(w.person) + '</div><div class="sub">Check it and confirm: it goes to the CRM with ' + plural(x.review.promises.length, 'task', 'tasks', 'tasks') + '</div></button>'; }).join('') +
+  return toReview.map(function (x) { var w = who(x); return '<button class="card review" data-act="callinfo" data-id="' + x.id + '"><div class="ai">✦ Call summary ready</div><div class="ttl">' + esc(w.company) + ' · ' + esc(w.person) + '</div><div class="sub">Check it and confirm: it goes to the CRM with ' + plural(x.review.promises.filter(function (p) { return p.owner !== 'client'; }).length || (x.review.next ? 1 : 0), 'task', 'tasks', 'tasks') + '</div></button>'; }).join('') +
     (pushState() === 'on' ? '' : pushCard()) + '<div class="prog"><span><b>' + plural(calls, 'task', 'tasks', 'tasks') + '</b></span><span><b>' + plural(meets, 'meeting', 'meetings', 'meetings') + '</b></span><span><b>' + done + '</b> done</span></div>' +
     '<div class="tl">' + items.map(function (i) { return i.html; }).join('') + '</div>';
 }
@@ -426,12 +429,12 @@ function reviewSheet(id) {
     '<div class="card" style="margin-top:12px"><div class="ai">✦ Summary from the recording · not in the CRM until you confirm</div><div style="margin-top:4px">' + esc(x.sum) + '</div></div>' +
     '<h3>Outcome</h3><div class="chips" id="ochips">' + OUTCOMES.map(function (o) { return '<button data-act="chip" data-v="' + o[0] + '" class="' + (o[0] === r.outcome ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
     '<h3>Next step</h3><div class="field"><label>What</label><input id="onext" value="' + esc(r.next) + '"></div><div class="field"><label>When</label><input id="odate" value="' + esc(r.due) + '"></div>' +
-    (r.promises.length ? '<h3>Promises → CRM tasks</h3>' + r.promises.map(function (p, i) {
+    (r.promises.length ? '<h3>Promises</h3><p class="sub" style="margin:-4px 2px 8px">Yours become CRM tasks with a due date · the client\'s go into the call note</p>' + r.promises.map(function (p, i) {
       return '<label class="card row promise"><input type="checkbox" data-pi="' + i + '" checked><div class="grow"><div>' + esc(p.text) + (p.due ? ' · <b>' + esc(p.due) + '</b>' : '') + '</div>' +
         '<div class="sub">"' + esc(p.evidence) + '"</div></div><span class="tag ' + (p.owner === 'client' ? 'blue' : 'orange') + '">' + (p.owner === 'client' ? 'Client' : 'Justin') + '</span></label>';
     }).join('') : '') +
     '<div class="field"><label>Correction</label><textarea id="onote" rows="2" placeholder="Anything the summary got wrong"></textarea></div>' +
-    '<button class="btn ghost wide" data-act="voice">🎙 Fix by voice</button>' +
+    (window.SpeechRecognition || window.webkitSpeechRecognition ? '<button class="btn ghost wide" data-act="voice">🎙 Fix by voice</button>' : '') +
     '<button class="btn ok wide" style="margin-top:10px" data-act="review-ok" data-id="' + x.id + '">Confirm · save to the CRM</button>');
 }
 function reviewConfirm(id) {
@@ -441,8 +444,8 @@ function reviewConfirm(id) {
   var picked = x.review.promises.filter(function (p, i) { var c = document.querySelector('[data-pi="' + i + '"]'); return c && c.checked; });
   var b = document.querySelector('[data-act="review-ok"]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   srv('/api/calls/' + id + '/confirm', { summary: label + '. ' + x.sum, nextStep: $('#onext').value.trim(), due: $('#odate').value.trim(), note: $('#onote').value.trim(),
-    promises: picked.map(function (p) { return { text: (p.owner === 'client' ? (C[x.c] ? C[x.c].person + ': ' : 'Client: ') : '') + p.text, due: p.due }; }) })
-    .then(function () { x.review = null; save(); closeSheet(); toast('Saved to the CRM · ' + plural(picked.length, 'task', 'tasks', 'tasks')); return srvSync(); })
+    promises: picked.map(function (p) { return { text: p.text, due: p.due, owner: p.owner === 'client' ? 'client' : 'sales' }; }) })
+    .then(function (r) { x.review = null; save(); closeSheet(); toast('Saved to the CRM · ' + plural(r && r.tasks != null ? r.tasks : picked.length, 'task', 'tasks', 'tasks')); return srvSync(); })
     .catch(function (e) { toast('CRM: ' + e.message); if (b) { b.disabled = false; b.textContent = 'Confirm · save to the CRM'; } });
 }
 function callInfoSheet(id) {
@@ -456,7 +459,7 @@ function callInfoSheet(id) {
     '<dt>When</dt><dd>' + esc(dayLabel(x.ts)) + ', ' + hm(x.ts) + '</dd>' + (x.dur ? '<dt>Duration</dt><dd>' + (x.personal ? '≈ ' : '') + dur(x.dur) + '</dd>' : '') +
     '<dt>Line</dt><dd>' + (x.personal ? 'from this phone (tel:)' : 'Apex work number · GHL') + '</dd></dl></div>' +
     (x.sum ? '<div class="card"><div class="ai">' + (x.personal ? 'Note' : '✦ Summary') + '</div><div style="margin-top:4px">' + esc(x.sum) + '</div></div>' :
-      '<div class="card"><span class="tag">no recording</span> <span class="sub">' + (x.dir === 'missed' ? 'Missed call' : x.personal ? "Calls from the phone aren't recorded" : 'No conversation') + '</span></div>') +
+      '<div class="card"><span class="tag">no recording</span> <span class="sub">' + (x.dir === 'missed' ? 'Missed call' : x.personal ? "Calls from the phone aren't recorded" : x.dur || x.norec ? 'Recording unavailable' : 'No conversation') + '</span></div>') +
     '<div class="row" style="margin-top:12px"><button class="btn" style="flex:1" data-act="call" data-c="' + (x.c || '') + '" data-ph="' + esc(w.phone) + '">' + ICON.phone + 'Call back</button>' +
     (x.c ? '<button class="btn ghost" style="flex:1" data-act="contact" data-c="' + x.c + '">Profile</button>' : '') + '</div>');
 }
@@ -497,12 +500,14 @@ function viewSms() {
 }
 
 // ---------- sheets ----------
-function sheet(html) {
+function sheet(html, key) {
   closeSheet();
   var bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.id = 'sbg'; bg.dataset.act = 'close';
-  var sh = document.createElement('div'); sh.className = 'sheet'; sh.id = 'sheet'; sh.innerHTML = '<div class="grab"></div>' + html;
+  var sh = document.createElement('div'); sh.className = 'sheet'; sh.id = 'sheet'; sh.dataset.key = key || ''; sh.innerHTML = '<div class="grab"></div>' + html;
   document.body.appendChild(bg); document.body.appendChild(sh);
 }
+// Is this sheet still the one on screen? Answers that come late must not land in another client's sheet.
+function isOpen(key) { var s = $('#sheet'); return !!s && s.dataset.key === key; }
 function closeSheet() { ['#sbg', '#sheet'].forEach(function (s) { var e = $(s); if (e) e.remove(); }); }
 
 // No public deep link into the Lead Connector app exists, so we open the contact there (spec fallback)
@@ -522,7 +527,7 @@ function contactSheet(k, ev) {
   var actions = '<div class="row" style="margin:12px 0">' +
     '<button class="btn" style="flex:1" data-act="call" data-c="' + k + '"' + (ev ? ' data-id="' + ev.id + '"' : '') + '>' + ICON.phone + 'Call</button>' +
     '<button class="btn ghost" style="flex:1" data-act="thread" data-c="' + k + '">SMS</button>' +
-    (ev && ev.type === 'meet' ? '<a class="btn ghost" style="flex:1;text-decoration:none" href="' + esc(c.meet || ev.s) + '" target="_blank" rel="noopener">Meet</a>' : '') + '</div>';
+    (ev && ev.type === 'meet' && /^https:\/\/[^\s/]+\/[\w-]{3,}/.test(c.meet || ev.s || '') ? '<a class="btn ghost" style="flex:1;text-decoration:none" href="' + esc(c.meet || ev.s) + '" target="_blank" rel="noopener">Meet</a>' : '') + '</div>';
   sheet('<h2>' + esc(c.company) + '</h2><div class="sub">' + (c.points ? plural(c.points, 'location', 'locations', 'locations') + ' · ' : '') + esc(c.phone || 'no phone in CRM') +
     (c.url ? ' · <a href="' + esc(c.url) + '" target="_blank" rel="noopener">Open in CRM</a>' : '') + '</div>' + actions +
     (ev && !S.done[ev.id] ? '<button class="btn ok wide" style="margin-bottom:12px" data-act="markdone" data-id="' + ev.id + '">Mark "' + esc(ev.k) + '" as done</button>' : '') +
@@ -540,18 +545,26 @@ function contactSheet(k, ev) {
 function threadSheet(k, loaded) {
   var c = C[k];
   if (C[k].live && S.srv && !loaded) {
-    sheet('<h2>' + esc(c.company) + '</h2><div class="sub">Loading messages…</div>');
+    var key = 'thread:' + k;
+    sheet('<h2>' + esc(c.company) + '</h2><div class="sub">Loading messages…</div>', key);
     srv('/api/sms/' + k).then(function (r) {
+      if (!isOpen(key)) return;
       var t = S.sms[k] = S.sms[k] || { live: true, unread: 0, msgs: [], drafts: [], di: 0 };
       t.msgs = r.messages.map(function (m) { return [m.direction === 'outbound' ? 'out' : 'in', m.body, when(m.ts)]; });
-      t.drafts = t.drafts && t.drafts.length ? t.drafts : ['✦ Writing a draft…'];
+      t.readTs = Date.now(); t.drafts = []; t.di = 0; t.loading = !c.stopped;
       threadSheet(k, true);
+      if (c.stopped) return;
       // the AI draft takes a few seconds: show the thread first, fill the draft when it is ready
-      srv('/api/sms/' + k + '/drafts').then(function (dr) {
-        t.drafts = dr.drafts && dr.drafts.length ? dr.drafts : ['']; t.di = 0; save();
-        var box = $('#draft'); if (box && /Writing a draft/.test(box.value)) { box.value = t.drafts[0]; var rb = document.querySelector('[data-act=redraft]'); if (rb) rb.disabled = t.drafts.length < 2; }
-      }).catch(function () { var box = $('#draft'); if (box && /Writing a draft/.test(box.value)) box.value = ''; });
-    }).catch(function (e) { toast('SMS: ' + e.message); closeSheet(); });
+      var done = function () {
+        t.loading = false; save();
+        if (!isOpen(key)) return;
+        var box = $('#draft'); if (!box) return;
+        box.placeholder = 'Write a message';
+        if (!box.value.trim() && t.drafts.length) box.value = t.drafts[0];
+        var rb = document.querySelector('[data-act=redraft]'); if (rb) rb.disabled = t.drafts.length < 2;
+      };
+      srv('/api/sms/' + k + '/drafts').then(function (dr) { t.drafts = dr.drafts || []; done(); }).catch(done);
+    }).catch(function (e) { toast('SMS: ' + e.message); if (isOpen(key)) closeSheet(); });
     return;
   }
   var t = S.sms[k] || (S.sms[k] = { unread: 0, msgs: [], drafts: ['Hi ' + c.person.split(' ')[0] + ", it's Justin from Apex. Do you have a minute for a call today? — Justin, Apex"] });
@@ -560,13 +573,13 @@ function threadSheet(k, loaded) {
   if (c.stopped) {
     body = '<div class="card" style="border-color:#F1C3BA;background:#FDF3F1"><div class="ttl" style="color:var(--red)">Client opted out (STOP)</div><div class="sub">SMS is blocked and all scheduled messages were canceled automatically. You can only call.</div></div>';
   } else {
-    body = '<div class="field"><label><span class="ai">✦ Draft · based on full client history</span></label><textarea id="draft" rows="4">' + esc(t.drafts[t.di % t.drafts.length] || '') + '</textarea></div>' +
+    body = '<div class="field"><label><span class="ai">✦ Draft · based on full client history</span></label><textarea id="draft" rows="4" placeholder="' + (t.loading ? '✦ Writing a draft…' : 'Write a message') + '">' + esc(t.loading || !t.drafts.length ? '' : t.drafts[t.di % t.drafts.length] || '') + '</textarea></div>' +
       '<div class="row"><button class="btn ghost" style="flex:1" data-act="redraft" data-c="' + k + '"' + (t.drafts.length < 2 ? ' disabled' : '') + '>Another option</button>' +
       '<button class="btn" style="flex:1" data-act="send" data-c="' + k + '">Send</button></div>' +
       '<p class="sub" style="margin-top:10px">Sent only when you tap Send. Goes through GHL from the Apex work number. STOP replies are handled automatically.</p>';
   }
   sheet('<h2>' + esc(c.company) + '</h2><div class="sub">' + esc(c.person) + ' · ' + esc(c.phone) + '</div>' +
-    '<div class="bubbles">' + t.msgs.map(function (m) { return '<div class="bub ' + m[0] + '">' + esc(m[1]) + '<small>' + esc(m[2]) + '</small></div>'; }).join('') + '</div>' + body);
+    '<div class="bubbles">' + t.msgs.map(function (m) { return '<div class="bub ' + m[0] + '">' + esc(m[1]) + '<small>' + esc(m[2]) + '</small></div>'; }).join('') + '</div>' + body, 'thread:' + k);
 }
 
 function profileSheet() {
@@ -668,12 +681,13 @@ function schedulePush(ms) {
   clearTimeout(pushT);
   pushT = setTimeout(function () {
     var e = DEMO.events.filter(function (e) { return e.type === 'promised' && !S.done[e.id]; })[0];
-    if (!e || $('#call') || $('#sheet')) return;
+    // demo only: with the server, reminders come as real Web Push at the right time
+    if (!e || S.srv || $('#call') || $('#sheet')) return;
     var c = C[e.c];
     hidePush();
     var el = document.createElement('div'); el.className = 'push'; el.id = 'push';
     el.innerHTML = '<div class="push-h"><span class="a">A</span>APEX · TIME TO CALL<span class="t">now</span></div>' +
-      '<b>' + esc(c.company) + ' · ' + plural(c.points, 'location', 'locations', 'locations') + '</b><p>Promised a callback at ' + e.time + '. Last time: ' + esc(lastOf(e.c)) + '</p>' +
+      '<b>' + esc(c.company) + (c.points ? ' · ' + plural(c.points, 'location', 'locations', 'locations') : '') + '</b><p>Promised a callback at ' + e.time + '. Last time: ' + esc(lastOf(e.c)) + '</p>' +
       '<div class="acts"><button class="btn" data-act="call" data-c="' + e.c + '" data-id="' + e.id + '">Call</button><button class="btn ghost" data-act="snooze">In 15 min</button></div>';
     document.body.appendChild(el);
   }, ms);
@@ -702,7 +716,10 @@ document.addEventListener('click', function (ev) {
   else if (a === 'markdone') { S.done[d.id] = true; save(); closeSheet(); render(); toast('Marked done'); scheduleDay().catch(function () {}); }
   else if (a === 'call' && d.c && C[d.c] && C[d.c].url && !d.direct) callChoice(d.c, d.id);
   else if (a === 'call') startCall(d.c || null, d.id, d.ph);
-  else if (a === 'lc') { if (navigator.clipboard) navigator.clipboard.writeText(C[d.c].phone || '').catch(function () {}); toast('Number copied · tap Call in Lead Connector'); }
+  else if (a === 'lc') {
+    var ph = C[d.c].phone || '', said = function (ok) { toast(ok ? 'Number copied · tap Call in Lead Connector' : 'Call ' + ph + ' in Lead Connector'); };
+    if (navigator.clipboard && ph) navigator.clipboard.writeText(ph).then(function () { said(true); }, function () { said(false); }); else said(false);
+  }
   else if (a === 'dial') startCall(null, null, $('#dialnum').value);
   else if (a === 'cf') { S.cf = d.v; save(); render(); }
   else if (a === 'callinfo') callInfoSheet(d.id);
@@ -721,10 +738,7 @@ document.addEventListener('click', function (ev) {
     rec.onend = function () { b.textContent = '🎙 Fix by voice'; b.disabled = false; };
     try { rec.start(); } catch (e) { rec.onend(); toast('Voice is not available here'); }
   }
-  else if (a === 'voice') {
-    b.textContent = '● Listening…'; b.disabled = true;
-    setTimeout(function () { var i = $('#odate'); if (i) { i.value = 'Mon, 10:00'; b.textContent = '🎙 Fix by voice'; b.disabled = false; toast('"Move it to Monday 10 am" → date updated'); } }, 1600);
-  }
+  else if (a === 'voice') { toast("Voice input isn't available here: type the correction"); var nb = $('#onote'); if (nb) nb.focus(); }
   else if (a === 'confirm') confirmOutcome();
   else if (a === 'toggle') {
     S.promises.forEach(function (p) {
@@ -737,9 +751,14 @@ document.addEventListener('click', function (ev) {
   }
   else if (a === 'thread') threadSheet(d.c);
   else if (a === 'redraft') { var t = S.sms[d.c]; t.di = (t.di + 1) % t.drafts.length; $('#draft').value = t.drafts[t.di]; }
-  else if (a === 'send' && S.srv && !d.local) {
-    var st = $('#draft').value.trim(); if (!st) return;
-    srv('/api/sms/' + d.c, { message: st }).then(function () { b.dataset.local = '1'; b.click(); }).catch(function (e) { toast(e.message); });
+  else if (a === 'send' && S.srv) {
+    var sk = d.c, st = $('#draft').value.trim(); if (!st || b.disabled) return;
+    b.disabled = true; b.textContent = 'Sending…';
+    srv('/api/sms/' + sk, { message: st }).then(function () {
+      var th = S.sms[sk]; if (th) { th.msgs.push(['out', st, nowHM()]); th.drafts = []; th.loading = false; th.unread = 0; }
+      DEMO.events.forEach(function (x) { if (x.c === sk && x.type === 'sms') S.done[x.id] = true; });
+      save(); if (isOpen('thread:' + sk)) threadSheet(sk, true); render(); toast('Sent via GHL from the work number');
+    }).catch(function (e) { toast(e.message); b.disabled = false; b.textContent = 'Send'; });
   }
   else if (a === 'send') {
     var txt = $('#draft').value.trim(); if (!txt) return;

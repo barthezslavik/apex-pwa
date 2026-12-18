@@ -132,13 +132,33 @@ test('app-placed calls are always logged; the app gets the safety settings to ch
   assert.deepEqual(d.safety, { safeMode: true, testContact: 'Test Test', smsEnabled: true });
 });
 
-test('free-text due dates are kept in the task body, not sent as dueDate', async () => {
+test('spoken due dates become real task dates; what nobody can date stays text', async () => {
   const t = setup();
   const id = (await t.req('POST', '/api/calls', { contactId: 'test', sec: 42 })).json.id;
   await t.req('POST', '/api/calls/' + id + '/confirm', { nextStep: 'Call back', due: 'today, in 2 hours' });
   const task = t.ghl.state.tasks.at(-1);
-  assert.equal(task.dueDate, undefined);
+  assert.ok(Math.abs(Date.parse(task.dueDate) - (Date.now() + 2 * 3600e3)) < 120e3);
   assert.match(task.body, /in 2 hours/);
+  const id2 = (await t.req('POST', '/api/calls', { contactId: 'test', sec: 42 })).json.id;
+  await t.req('POST', '/api/calls/' + id2 + '/confirm', { nextStep: 'Call back', due: 'when he is ready' });
+  assert.equal(t.ghl.state.tasks.at(-1).dueDate, undefined);
+});
+
+test("only Justin's promises become his tasks, with dates; the client's go into the note", async () => {
+  const t = setup();
+  const id = (await t.req('POST', '/api/calls', { contactId: 'lakeview', sec: 312 })).json.id;
+  const before = t.ghl.state.tasks.length;
+  const r = await t.req('POST', '/api/calls/' + id + '/confirm', { summary: 'Call back. Plan by Thursday.', nextStep: 'Send the plan', due: 'Thursday', promises: [
+    { text: 'Send the plan with pricing for all six locations', due: 'by Thursday', owner: 'sales' },
+    { text: 'Call Mike Friday', due: 'Friday at 10am', owner: 'sales' },
+    { text: 'Review the plan with David', due: '', owner: 'client' },
+  ] });
+  assert.equal(r.json.tasks, 2);
+  const made = t.ghl.state.tasks.slice(before);
+  assert.deepEqual(Array.from(made, x => x.title), ['Send the plan with pricing for all six locations', 'Call Mike Friday']);
+  assert.ok(made.every(x => !isNaN(Date.parse(x.dueDate))));
+  assert.equal(new Date(made[1].dueDate).getDay(), 5);
+  assert.match(t.ghl.state.notes.at(-1).body, /Client promised: Review the plan with David/);
 });
 
 test('one-time sign-in link works once, company accounts only', async () => {
@@ -170,8 +190,19 @@ test('push subscription endpoint allowlist', async () => {
 
 test('SMS drafts come from the agent and are cached per inbound message', async () => {
   const t = setup();
-  const a = (await t.req('GET', '/api/sms/lakeview/drafts')).json.drafts;
-  assert.equal(a.length, 2);
-  assert.match(a[0], /Mike/);
-  assert.ok(t.db.prepare('SELECT * FROM sms_drafts WHERE contact_id = ?').get('lakeview'));
+  const a = (await t.req('GET', '/api/sms/harbor/drafts')).json.drafts;
+  assert.ok(a.length >= 1);
+  assert.ok(t.db.prepare('SELECT * FROM sms_drafts WHERE contact_id = ?').get('harbor'));
+  // the last message is ours: nothing to answer, no draft
+  assert.deepEqual((await t.req('GET', '/api/sms/lakeview/drafts')).json.drafts, []);
+});
+
+test('an old STOP in GHL (DND) blocks sending, and a double tap sends once', async () => {
+  const t = setup({ smsEnabled: true, safeMode: false });
+  const r = await t.req('POST', '/api/sms/metro', { message: 'Hi Tom' });
+  assert.equal(r.status, 403);
+  const sent = t.ghl.state.sent.length;
+  const [a, b] = await Promise.all([t.req('POST', '/api/sms/harbor', { message: 'Thursday 2pm works' }), t.req('POST', '/api/sms/harbor', { message: 'Thursday 2pm works' })]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  assert.equal(t.ghl.state.sent.length, sent + 1);
 });

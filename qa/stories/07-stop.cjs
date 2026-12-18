@@ -1,19 +1,30 @@
-const { connect, open, openSignedIn, signInLink, revoke, ghl, text } = require('../lib.cjs');
+const { connect, open, openSignedIn, signInLink, revoke, ghl, crm, text } = require('../lib.cjs');
 const run = (fn) => (async () => { const b = await connect(); try { await fn(b); } finally { await b.close(); } })().catch((e) => { console.error(e); process.exit(1); });
 const tab = (p, v) => p.locator('nav [data-v="' + v + '"]').click();
 
 run(async (b) => {
-  const s = await openSignedIn(b, { title: 'Клиент пишет STOP', goal: 'После STOP сообщения клиенту блокируются автоматически' });
+  const s = await openSignedIn(b, { title: 'Клиент пишет STOP', goal: 'После STOP сообщения клиенту блокируются автоматически, и старые отписки тоже' });
   const p = s.page;
   await tab(p, 'sms');
   await s.say('Клиент Nova Fitness отвечает одним словом: STOP');
   await ghl({ type: 'InboundMessage', messageType: 'SMS', messageId: 'msg_sms_nova_stop', contactId: 'nova', body: 'STOP' });
-  await p.waitForTimeout(6000);
-  await s.say('Джастин открывает переписку');
+  await p.locator('[data-act="thread"]', { hasText: 'Nova Fitness' }).locator('.sub', { hasText: 'STOP' }).waitFor({ timeout: 20000 }).catch(() => {});
+  const row = (await p.locator('[data-act="thread"]', { hasText: 'Nova Fitness' }).innerText()).replace(/\s+/g, ' ');
+  s.check(/STOP/.test(row.replace(/^Nova Fitness( new)? STOP/, '')), 'в списке у Nova Fitness старое превью: ' + row.slice(0, 80));
+  await s.say('В списке видно STOP. Джастин открывает переписку');
   await p.locator('[data-act="thread"]', { hasText: 'Nova Fitness' }).click();
-  await p.waitForSelector('#sheet');
-  await p.waitForTimeout(1500);
+  await p.waitForSelector('#sheet .ttl', { timeout: 20000 });
+  s.check(!(await p.locator('#sheet #draft').count()), 'после STOP у Nova Fitness можно писать');
   await s.say('Отправка закрыта, запланированные сообщения отменены. Остаётся только звонок');
   await text(p);
-  await s.close('Пройдено: после STOP написать клиенту нельзя');
+  await p.locator('[data-act="close"]').first().click().catch(() => {});
+  await p.waitForTimeout(600);
+  await s.say('Metro Auto отписался ещё в ноябре. Эта отписка тоже действует');
+  await p.locator('[data-act="thread"]', { hasText: 'Metro Auto' }).click();
+  await p.waitForSelector('#sheet .ttl', { timeout: 20000 });
+  s.check(!(await p.locator('#sheet #draft').count()), 'Metro Auto со старым STOP можно писать');
+  await p.waitForTimeout(2000);
+  const own = (await p.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ');
+  s.check(!/new You:/.test(own), 'своё сообщение помечено как новое');
+  await s.done('после STOP, нового или старого, написать клиенту нельзя');
 });

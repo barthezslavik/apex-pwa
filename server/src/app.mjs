@@ -42,6 +42,8 @@ export function makeApp({ db, cfg, deps = {} }) {
   on('POST', '/auth/dev', ({ body }) => ({ token: auth.devLogin(body?.email) }), { open: true });
   on('POST', '/webhooks/ghl', async ({ raw, req }) => { const r = await webhook(raw, req.headers); return { status: r.status, json: r.body }; }, { open: true });
 
+  // Test CRM only: what the stories check after an action (tasks, notes, sent SMS). Never there with a real GHL.
+  if (ghl.mock && ghl.state) on('GET', '/api/qa/crm', () => ({ tasks: ghl.state.tasks, notes: ghl.state.notes, sent: ghl.state.sent, conversations: ghl.state.conversations.map(c => ({ contactId: c.contactId, unread: c.unreadCount })) }), { open: true });
   on('GET', '/api/me', ({ user }) => ({ name: user.name, email: user.email, role: user.role }));
   on('POST', '/api/logout', ({ req }) => { auth.logout(req); return { ok: true }; });
   on('GET', '/api/day', ({ user }) => svc.day(user));

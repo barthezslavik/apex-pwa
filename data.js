@@ -19,7 +19,7 @@ window.DEMO = {
       last: 'Network report is ready. Sarah wants to understand ROI across 12 locations.',
       goals: 'Consistent 4.5+ rating across the network', problems: 'Evanston dropped after a manager change', decides: 'CEO + Sarah', prefers: 'Meet calls only, with an agenda',
       locations: [['Evanston', 3.9, 120], ['Skokie', 4.6, 301], ['Wilmette', 4.5, 188]], opps: 'Full circle for 12 locations',
-      history: [['Nov 18', 'Meet', 'Asked for a per-location report and an ROI estimate.']], meet: 'https://meet.google.com/' },
+      history: [['Nov 18', 'Meet', 'Asked for a per-location report and an ROI estimate.']], meet: 'https://meet.google.com/qdx-ruvm-kfa' },
     harbor: { company: 'Harbor Vet', points: 3, person: 'Emily Shaw', role: 'owner', phone: '+1 (708) 555-0163', mode: 'sales',
       last: 'Agreed on a call Wednesday, asks to reschedule.',
       goals: 'Vaccination and checkup bookings', problems: 'Unanswered reviews', decides: 'Emily', prefers: 'SMS',

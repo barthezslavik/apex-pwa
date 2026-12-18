@@ -118,7 +118,12 @@ async function open(browser, opts = {}) {
         if (saved) console.log('Видео: ' + saved + (process.env.QA_TMP ? ' (дорисовывается в фоне)' : ''));
         return saved;
     };
-    return { page, go, at, problems, say, close };
+    // A story checks what really happened (the screen, the CRM); a failed check turns the verdict into a bug.
+    const bugs = [];
+    const check = (ok, what) => { if (!ok) { bugs.push(what); console.log('✗ ' + what); } return ok; };
+    const verdict = (passed) => (bugs.length ? 'Баг: ' + bugs.join('; ') : 'Пройдено: ' + passed);
+    const closeChecked = async (passed) => { const r = await close(verdict(passed)); if (bugs.length) process.exitCode = 1; return r; };
+    return { page, go, at, problems, say, close, check, bugs, verdict, done: closeChecked };
 }
 
 /** A one-time sign-in link from the admin CLI (as deploy/link.sh does on the server). */
@@ -133,6 +138,10 @@ function revoke(email = 'justin@apexlocallabs.com') {
 async function ghl(payload) {
     const r = await fetch(API + '/webhooks/ghl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dateAdded: new Date().toISOString(), ...payload }) });
     return r.json();
+}
+/** What the test CRM holds now: tasks, notes, sent SMS (the server's mock GHL). */
+async function crm() {
+    return (await fetch(API + '/api/qa/crm')).json();
 }
 /** Opens a phone window already signed in (the sign-in itself is story 1). */
 async function openSignedIn(browser, opts = {}) {
@@ -277,4 +286,4 @@ async function shot(page, name) {
     return file;
 }
 
-module.exports = { connect, open, openSignedIn, signInLink, revoke, ghl, text, shot, BASE, API };
+module.exports = { connect, open, openSignedIn, signInLink, revoke, ghl, crm, text, shot, BASE, API };

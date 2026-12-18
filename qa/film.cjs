@@ -44,7 +44,7 @@ const PROBE = () => {
             .replace(/[^\p{L}\p{N}\s.,:;!?«»"'()+\-–—%№/@₴]/gu, '')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 56);
+            .replace(/^(.{0,48}\S)\s.*$/, (m, head) => (m.length > 52 ? head + '…' : m));
     };
     const tell = (kind, el, value) => window.__qaAct && window.__qaAct(kind, label(el), value ?? '');
     // Fields and boxes are told once, by their change.
@@ -225,7 +225,7 @@ body{margin:0;width:1920px;height:1080px;overflow:hidden;font-family:-apple-syst
 #cursor{position:absolute;left:0;top:0;width:34px;height:34px;transform-origin:6px 3px;filter:drop-shadow(0 3px 6px rgba(0,0,0,.45))}
 .touch{position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(255,138,101,.55);border:3px solid #fff}
 .ring{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:4px solid #ff8a65}
-#act{position:absolute;left:0;top:0;white-space:nowrap;background:#ff8a65;color:#14171f;font-weight:750;font-size:26px;padding:9px 18px;
+#act{position:absolute;left:0;top:0;white-space:normal;max-width:380px;background:#ff8a65;color:#14171f;font-weight:750;font-size:22px;line-height:1.25;padding:8px 16px;
  border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.35);transform-origin:0 100%}
 #cap{position:absolute;left:50%;bottom:70px;width:1500px;margin-left:-750px;text-align:center;font-size:62px;line-height:1.18;font-weight:850;
  letter-spacing:-.01em}
@@ -284,7 +284,7 @@ window.draw=async(d)=>{
      :'<div class=ring style="left:'+m.x*k+'px;top:'+m.y*k+'px;transform:scale('+(1+eo(m.p)*3.2)+');opacity:'+(1-eo(m.p))+'"></div>').join('');
   if(d.url!==lastUrl){lastUrl=d.url;$('url').textContent=d.url;$('url').style.display=d.url?'block':'none';}
   // Reels-style caption: words pop in one after another, the one being said glows.
-  if(d.caption!==lastCap){lastCap=d.caption;$('cap').innerHTML=(d.caption||'').split(/\s+/).filter(Boolean).map(w=>'<span>'+esc(w)+'</span>').join(' ');}
+  if(d.caption!==lastCap){lastCap=d.caption;$('cap').innerHTML=(d.caption||'').split(/\\s+/).filter(Boolean).map(w=>'<span>'+esc(w)+'</span>').join(' ');}
   [...$('cap').children].forEach((w,i)=>{const a=(d.capAge-i*WORD)/.22;w.style.opacity=eo(a);
     w.style.transform='translateY('+(1-eo(a))*26+'px) scale('+(0.7+0.3*back(a))+')';
     w.className=(d.capAge>=i*WORD&&d.capAge<i*WORD+LIT)?'on':'';});

@@ -1,5 +1,5 @@
 // Caches the whole app so it opens offline.
-const CACHE = 'apex-bridge-v16';
+const CACHE = 'apex-bridge-v17';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css?v=16', 'data.js?v=16', 'app.js?v=16',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon.svg', 'icons/favicon-32.png'];
 

@@ -22,6 +22,11 @@ export function recordOptOut(db, contactId, source) {
   return r.changes;
 }
 
+// The contact is on Do Not Disturb in GHL (an old STOP, or set by hand): all channels or SMS.
+export function contactDnd(contact) {
+  return Boolean(contact?.dnd || contact?.dndSettings?.SMS?.status === 'active');
+}
+
 export function isTestContact(contact, cfg) {
   const name = [contact?.firstName, contact?.lastName].filter(Boolean).join(' ') || contact?.name || contact?.contactName || '';
   return name.trim().toLowerCase() === cfg.testContactName.toLowerCase();
@@ -34,7 +39,7 @@ export class GuardError extends Error {
 // Throws GuardError if an outbound SMS to this contact is not allowed.
 export function assertCanText(db, cfg, contact) {
   if (!cfg.smsEnabled) throw new GuardError('sms_disabled', 'SMS is off until the A2P registration is approved');
-  if (isOptedOut(db, contact.id)) throw new GuardError('opted_out', 'The client opted out of messages (STOP)');
+  if (isOptedOut(db, contact.id) || contactDnd(contact)) throw new GuardError('opted_out', 'The client opted out of messages (STOP)');
   if (cfg.safeMode && !isTestContact(contact, cfg)) throw new GuardError('safe_mode', 'Safe mode: only the "' + cfg.testContactName + '" contact can be messaged');
 }
 

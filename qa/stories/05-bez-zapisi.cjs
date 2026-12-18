@@ -1,4 +1,4 @@
-const { connect, open, openSignedIn, signInLink, revoke, ghl, text } = require('../lib.cjs');
+const { connect, open, openSignedIn, signInLink, revoke, ghl, crm, text } = require('../lib.cjs');
 const run = (fn) => (async () => { const b = await connect(); try { await fn(b); } finally { await b.close(); } })().catch((e) => { console.error(e); process.exit(1); });
 const tab = (p, v) => p.locator('nav [data-v="' + v + '"]').click();
 
@@ -13,12 +13,15 @@ run(async (b) => {
   await p.locator('.card', { hasText: 'Prime Auto Care' }).waitFor({ timeout: 30000 });
   await p.waitForTimeout(1500);
   await ghl({ type: 'InboundMessage', messageType: 'CALL', messageId: 'msg_call_harbor', contactId: 'harbor', from: '+1 (708) 555-0163', callDuration: 95, callStatus: 'completed', attachments: [] });
-  await s.say('Emily из Harbor Vet позвонила, но запись в GHL не сохранилась');
+  await s.say('Emily из Harbor Vet поговорила с Джастином, но запись в GHL не сохранилась');
   await p.locator('.card', { hasText: 'Harbor Vet' }).locator('.tag.red').waitFor({ timeout: 60000 });
   await s.say('Звонок не пропал: он в журнале с пометкой «no recording»');
   await p.waitForTimeout(1500);
   await p.locator('.card', { hasText: 'Harbor Vet' }).locator('[data-act="callinfo"]').click();
   await p.waitForSelector('#sheet');
+  const card = await p.locator('#sheet').innerText();
+  s.check(/Recording unavailable/.test(card) && !/No conversation/.test(card), 'у разговора 1:35 написано «' + (card.match(/No conversation|Recording unavailable/) || ['?'])[0] + '»');
+  await s.say('Разговор был, записи нет: так и написано');
   await p.waitForTimeout(2500);
-  await s.close('Пройдено: пропущенный звонок и звонок без записи видны в журнале');
+  await s.done('пропущенный звонок и разговор без записи видны в журнале и подписаны верно');
 });

@@ -1,7 +1,8 @@
 // Business logic shared by the HTTP API, the webhook handler and the job worker.
 import { journal, firstSeen, enqueue } from './db.mjs';
-import { assertCanText, isOptOutMessage, recordOptOut, isOptedOut } from './guard.mjs';
+import { assertCanText, isOptOutMessage, recordOptOut, isOptedOut, contactDnd } from './guard.mjs';
 import { planReminders, busyWithFailures } from './schedule.mjs';
+import { resolveDue } from './due.mjs';
 import { MT, toMs, noteSummary, newestNote, contactRole, roleFromNotes, wasContacted, callsFromMessages, buildQueue, signalOf } from './crm.mjs';
 import { sendPush } from './webpush.mjs';
 
@@ -77,7 +78,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
       const last = noteSummary(newestNote(notes));
       contacts[id] = {
         company: c.companyName || contactName(c), person: contactName(c), phone: c.phone || '', role: contactRole(c, defs) || roleFromNotes(notes),
-        stopped: isOptedOut(db, id) || Boolean(c.dnd), tags: c.tags || [], url: ghl.contactUrl(id),
+        stopped: isOptedOut(db, id) || contactDnd(c), tags: c.tags || [], url: ghl.contactUrl(id),
         last: last ? last.text : '', lastAt: last ? last.date : null,
         history: notes.slice(0, 5).map(n => { const s = noteSummary(n, 400); return [s.date ? new Date(s.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: cfg.tz }) : '', 'Note', s.text]; }),
       };
@@ -104,7 +105,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
       if (!(cv.messageTypes || []).includes(MT.SMS) && !(cv.unreadCount > 0)) continue;
       const list = (msgs.get(cv.id) || []).filter(m => /SMS/.test(String(m.messageType || '')));
       const lastMsg = list[list.length - 1] || null;
-      sms[cv.contactId] = { unread: cv.unreadCount || 0, conv: cv.id, last: lastMsg ? lastMsg.body : '', lastDir: lastMsg ? lastMsg.direction : '', ts: toMs(cv.lastMessageDate) || null };
+      sms[cv.contactId] = { unread: lastMsg && lastMsg.direction !== 'inbound' ? 0 : cv.unreadCount || 0, conv: cv.id, last: lastMsg ? lastMsg.body : '', lastDir: lastMsg ? lastMsg.direction : '', ts: toMs(cv.lastMessageDate) || null };
     }
     return {
       source: ghl.mock ? 'mock' : 'ghl',
@@ -187,14 +188,21 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     const row = db.prepare('SELECT * FROM calls WHERE id = ?').get(callId);
     if (!row) throw Object.assign(new Error('call not found'), { status: 404 });
     if (row.confirmed_at) return { already: true };
-    const body = [summary || row.summary, note && 'Note: ' + note, nextStep && 'Next: ' + nextStep + (due ? ' (' + due + ')' : '')].filter(Boolean).join('\n');
+    // Only Justin's own promises become his tasks; what the client promised goes into the note.
+    const mine = promises.filter(p => p.owner !== 'client'), theirs = promises.filter(p => p.owner === 'client');
+    const body = [summary || row.summary, note && 'Note: ' + note, nextStep && 'Next: ' + nextStep + (due ? ' (' + due + ')' : ''),
+      theirs.length && 'Client promised: ' + theirs.map(p => p.text + (p.due ? ' (' + p.due + ')' : '')).join('; ')].filter(Boolean).join('\n');
+    const when = d => { const n = resolveDue(d, { now: row.ts || Date.now(), tz: cfg.tz }); return n ? new Date(n).toISOString() : undefined; };
+    const assignedTo = user.ghl_user_id || cfg.ghl.userId || undefined;
     const created = [];
-    const dueIso = due && !isNaN(Date.parse(due)) ? new Date(due).toISOString() : undefined;
     if (row.contact_id) {
       if (body) await ghl.addNote(row.contact_id, body);
-      // the next step is usually one of the promises: a separate task only when no promise was confirmed
-      if (nextStep && !promises.length) created.push(await ghl.createTask(row.contact_id, { title: nextStep, body: due && !dueIso ? 'Due: ' + due : undefined, dueDate: dueIso, assignedTo: user.ghl_user_id || cfg.ghl.userId || undefined }));
-      for (const p of promises) created.push(await ghl.createTask(row.contact_id, { title: p.text + (p.due ? ' (' + p.due + ')' : ''), assignedTo: user.ghl_user_id || cfg.ghl.userId || undefined }));
+      // the next step is usually one of Justin's promises: a separate task only when none was confirmed
+      const tasks = mine.length ? mine.map(p => ({ title: p.text, due: p.due })) : nextStep ? [{ title: nextStep, due }] : [];
+      for (const t of tasks) {
+        const dueDate = when(t.due);
+        created.push(await ghl.createTask(row.contact_id, { title: t.title, body: t.due ? 'Due: ' + t.due : undefined, dueDate, assignedTo }));
+      }
     }
     db.prepare('UPDATE calls SET confirmed_at = ?, note = ?, next_step = ?, next_due = ? WHERE id = ?').run(Date.now(), note || null, nextStep || row.next_step, due || row.next_due, callId);
     journal(db, 'call.confirmed', { contactId: row.contact_id, userId: user.id, summary: summary || row.summary, tasks: created.length });
@@ -207,6 +215,7 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     const convs = await ghl.recentConversations(50);
     const conv = convs.find(c => c.contactId === contactId);
     const msgs = conv ? await ghl.messages(conv.id, 30) : [];
+    if (conv && conv.unreadCount > 0 && ghl.markRead) { conv.unreadCount = 0; ghl.markRead(conv.id).catch(() => {}); } // opened in the app = read, as in GHL
     return msgs.filter(m => !m.messageType || /SMS/i.test(m.messageType)).map(m => ({ id: m.id, direction: m.direction, body: m.body, ts: m.dateAdded }));
   }
 
@@ -214,15 +223,30 @@ export function makeService({ db, cfg, ghl, ai, cal, auth, fetchImpl = fetch }) 
     const cached = db.prepare('SELECT * FROM sms_drafts WHERE contact_id = ?').get(contactId);
     const msgs = await thread(contactId);
     const lastIn = msgs.filter(m => m.direction === 'inbound').pop();
+    if (!msgs.length || msgs[msgs.length - 1].direction !== 'inbound') return []; // the client hasn't written since our last message
     if (cached && (!lastIn || cached.for_message_id === lastIn.id)) return JSON.parse(cached.drafts);
     const c = await contact(contactId);
-    const list = await ai.draftSms({ contact: { name: contactName(c), company: c?.companyName }, messages: msgs.slice(-15) });
+    const notes = await ghl.notes(contactId).catch(() => []);
+    const calls = db.prepare('SELECT ts, summary FROM calls WHERE contact_id = ? AND summary IS NOT NULL ORDER BY ts DESC LIMIT 3').all(contactId);
+    const history = [...calls.map(r => 'Call ' + new Date(r.ts).toISOString().slice(0, 10) + ': ' + r.summary), ...notes.slice(0, 5).map(n => noteSummary(n, 300)?.text).filter(Boolean)];
+    const list = await ai.draftSms({ contact: { name: contactName(c), company: c?.companyName }, messages: msgs.slice(-15), history });
     db.prepare('INSERT OR REPLACE INTO sms_drafts (contact_id, drafts, for_message_id, ts) VALUES (?, ?, ?, ?)').run(contactId, JSON.stringify(list), lastIn?.id || null, Date.now());
     return list;
   }
 
   // The person always sends; the agent never does (spec: "ничего не уходит само").
-  async function sendSms(user, contactId, message) {
+  const inFlight = new Map();
+  function sendSms(user, contactId, message) {
+    const key = contactId + '\n' + String(message || '').trim();
+    const seen = inFlight.get(key);
+    if (seen && Date.now() - seen.at < 20e3) return seen.p;
+    const p = sendSmsOnce(user, contactId, message);
+    inFlight.set(key, { at: Date.now(), p });
+    p.catch(() => inFlight.delete(key));
+    for (const [k, v] of inFlight) if (Date.now() - v.at > 60e3) inFlight.delete(k);
+    return p;
+  }
+  async function sendSmsOnce(user, contactId, message) {
     const c = await contact(contactId);
     if (!c) throw Object.assign(new Error('contact not found'), { status: 404 });
     if (!message || !message.trim()) throw Object.assign(new Error('empty message'), { status: 400 });

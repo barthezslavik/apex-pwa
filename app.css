@@ -156,3 +156,6 @@ nav button{font-size:10.5px}
 label.promise{align-items:flex-start;gap:10px;cursor:pointer}
 label.promise input{margin-top:4px;width:18px;height:18px;accent-color:#2E9E6B}
 .screen .notice{background:rgba(232,131,58,.18);border:1px solid rgba(232,131,58,.5);color:#ffd9bd;border-radius:12px;padding:10px 14px;max-width:300px;font-size:15px}
+
+/* nothing may widen the page: on a phone that zooms the whole app out */
+html,body{max-width:100%;overflow-x:clip}
